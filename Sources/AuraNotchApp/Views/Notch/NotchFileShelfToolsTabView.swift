@@ -273,7 +273,11 @@ public struct NotchFileShelfToolsTabView: View {
             // 0. Native AirDrop Drop Zone
             Button {
                 let urls = store.fileShelfItems.map { URL(fileURLWithPath: $0.filePath) }
-                store.sendFilesViaAirDrop(urls: urls)
+                if urls.isEmpty {
+                    openFilePickerForAirDrop()
+                } else {
+                    store.sendFilesViaAirDrop(urls: urls)
+                }
             } label: {
                 HStack(spacing: 8) {
                     ZStack {
@@ -288,7 +292,7 @@ public struct NotchFileShelfToolsTabView: View {
                         Text(isAirDropTargeted ? "松手立即 AirDrop 投送" : "AirDrop 隔空投送")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
-                        Text("拖入文件或点击投送暂存箱")
+                        Text(store.fileShelfItems.isEmpty ? "点击选文件投送，或直接拖入" : "点击投送暂存箱 (\(store.fileShelfItems.count) 项) 或拖入")
                             .font(.system(size: 9))
                             .foregroundStyle(.white.opacity(0.6))
                     }
@@ -494,7 +498,11 @@ public struct NotchFileShelfToolsTabView: View {
     }
 
     private func handleAirDropProviders(_ providers: [NSItemProvider]) {
+        guard !providers.isEmpty else { return }
+        let group = DispatchGroup()
+        let collector = AirDropURLCollector()
         for provider in providers {
+            group.enter()
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
                 var resolvedURL: URL?
                 if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
@@ -503,15 +511,36 @@ public struct NotchFileShelfToolsTabView: View {
                     resolvedURL = url
                 }
                 if let validURL = resolvedURL {
-                    Task { @MainActor in
-                        store.sendFilesViaAirDrop(urls: [validURL])
-                    }
+                    collector.append(validURL)
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            let urls = collector.allURLs()
+            if !urls.isEmpty {
+                Task { @MainActor in
+                    store.sendFilesViaAirDrop(urls: urls)
                 }
             }
         }
     }
 
+    private func openFilePickerForAirDrop() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.prompt = "AirDrop 投送"
+        panel.message = "选择要通过 AirDrop 隔空投送的文件或文件夹"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            store.sendFilesViaAirDrop(urls: panel.urls)
+        }
+    }
+
     private func openFilePickerForShelf() {
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -561,5 +590,22 @@ public struct NotchFileShelfToolsTabView: View {
             try? png.write(to: tempURL)
             store.addFilesToShelf(urls: [tempURL])
         }
+    }
+}
+
+private final class AirDropURLCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var urls: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        urls.append(url)
+        lock.unlock()
+    }
+
+    func allURLs() -> [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return urls
     }
 }

@@ -55,14 +55,14 @@ public struct NotchRootView: View {
                 // Content Layer
                 VStack(spacing: 0) {
                     if store.isExpanded {
-                        // Row 1: Top Notch Wing Row (Flanks the physical MacBook camera housing on Left & Right, leaving center cutout clear)
+                        // Row 1: Top Notch Wing Row (always use menuBarHeight, never compactHeight+lyricsStrip, to preserve stage height)
                         expandedTopNotchWingBar
-                            .frame(height: max(34, CGFloat(geometry.compactHeight)))
-                            .padding(.horizontal, 22)
+                            .frame(height: max(32, CGFloat(geometry.menuBarHeight)))
+                            .padding(.horizontal, 16)
 
                         // Row 2: Full-width Navigation Tab Dock (Positioned completely BELOW the physical camera housing so zero buttons are occluded)
                         expandedTabNavigationBar
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 14)
                             .padding(.top, 2)
                             .padding(.bottom, 4)
 
@@ -85,22 +85,22 @@ public struct NotchRootView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if let liveTask = store.activeLiveTask {
                         VStack(spacing: 4) {
-                            NotchCompactBarView(store: store, hardwareNotchWidth: geometry.hardwareNotchWidth)
-                                .frame(height: CGFloat(geometry.compactHeight))
+                            NotchCompactBarView(store: store, geometry: geometry, allowBottomLyricsStrip: false)
+                                .frame(height: CGFloat(geometry.menuBarHeight))
                             liveTaskActivityStrip(liveTask)
                                 .padding(.horizontal, 14)
                                 .padding(.bottom, 8)
                         }
                     } else if let liveAlert = store.activeLiveNotification {
                         VStack(spacing: 4) {
-                            NotchCompactBarView(store: store, hardwareNotchWidth: geometry.hardwareNotchWidth)
-                                .frame(height: CGFloat(geometry.compactHeight))
+                            NotchCompactBarView(store: store, geometry: geometry, allowBottomLyricsStrip: false)
+                                .frame(height: CGFloat(geometry.menuBarHeight))
                             liveNotificationStrip(liveAlert)
                                 .padding(.horizontal, 14)
                                 .padding(.bottom, 8)
                         }
                     } else {
-                        NotchCompactBarView(store: store, hardwareNotchWidth: geometry.hardwareNotchWidth)
+                        NotchCompactBarView(store: store, geometry: geometry)
                             .frame(width: CGFloat(geometry.compactWidth), height: CGFloat(geometry.compactHeight))
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -159,8 +159,8 @@ public struct NotchRootView: View {
         .animation(.spring(response: 0.30, dampingFraction: 0.83), value: store.activeLiveNotification)
         .animation(.spring(response: 0.30, dampingFraction: 0.83), value: store.activeLiveTask)
         .animation(.easeInOut(duration: 0.18), value: store.activeNotchTab)
-        .onChange(of: store.activeNotchTab) { _, _ in
-            if store.isCameraMirrorActive {
+        .onChange(of: store.activeNotchTab) { _, newTab in
+            if newTab != .shelfTools && store.isCameraMirrorActive {
                 store.isCameraMirrorActive = false
             }
         }
@@ -174,14 +174,15 @@ public struct NotchRootView: View {
     private var expandedTopNotchWingBar: some View {
         HStack(spacing: 0) {
             // Left of Physical Camera Notch: Brand & Live Status Indicators
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 10.5, weight: .bold))
                         .foregroundStyle(Color(hex: "#38BDF8"))
-                    Text("AuraNotch · 流光岛")
+                    Text("AuraNotch")
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
                 }
 
                 // Live Pomodoro Pill
@@ -195,8 +196,9 @@ public struct NotchRootView: View {
                         Text(store.formattedPomodoroTime)
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.88))
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 6)
                     .padding(.vertical, 3)
                     .background(Capsule().fill(Color.white.opacity(0.08)))
                 }
@@ -210,13 +212,14 @@ public struct NotchRootView: View {
                     Text("\(Int(store.weather.temperatureCelsius))°C")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             // Center Hardware Camera Safe Cutout (Never place buttons here!)
             Color.clear
-                .frame(width: geometry.hasPhysicalNotch ? CGFloat(geometry.hardwareNotchWidth + 24) : 24)
+                .frame(width: geometry.hasPhysicalNotch ? CGFloat(geometry.hardwareNotchWidth + 12) : 16)
 
             // Right of Physical Camera Notch: Utility Controls
             HStack(spacing: 6) {
@@ -287,11 +290,13 @@ public struct NotchRootView: View {
                 Button {
                     store.activeNotchTab = tab
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: tab.sfSymbol)
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(size: 10.5, weight: .bold))
                         Text(tab.title)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .foregroundStyle(store.activeNotchTab == tab ? .white : .white.opacity(0.68))
                     .frame(maxWidth: .infinity)
@@ -345,9 +350,11 @@ public struct NotchRootView: View {
         .gesture(
             DragGesture(minimumDistance: 36)
                 .onEnded { value in
-                    if value.translation.width < -45 {
+                    // Require clearly horizontal swipe so vertical scroll / slider drags do not accidentally switch tabs
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
+                    if value.translation.width < -55 {
                         store.selectNextNotchTab()
-                    } else if value.translation.width > 45 {
+                    } else if value.translation.width > 55 {
                         store.selectPreviousNotchTab()
                     }
                 }
@@ -567,25 +574,36 @@ public struct NotchRootView: View {
         } else {
             guard !store.isPinnedExpanded else { return }
             let delaySeconds = Double(max(60, min(600, store.settings.collapseDebounceMs))) / 1000.0
-            let work = DispatchWorkItem {
-                Task { @MainActor in
-                    guard !store.isPinnedExpanded else { return }
-                    // Do not collapse if a modal sheet, file panel, or popup NSMenu is currently presented
-                    let hasPopupOrSheet = NSApp.windows.contains { win in
-                        guard win.isVisible else { return false }
-                        if win.isSheet { return true }
-                        let className = NSStringFromClass(type(of: win))
-                        return className.contains("NSMenuWindow") || className.contains("NSPopupMenuWindow") || win.level.rawValue >= NSWindow.Level.popUpMenu.rawValue
-                    }
-                    if NSApp.modalWindow != nil || hasPopupOrSheet {
-                        return
-                    }
-                    store.collapseIslandIfNotPinned()
-                }
-            }
-            collapseWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds, execute: work)
+            scheduleCollapseCheck(after: delaySeconds)
         }
+    }
+
+    private func scheduleCollapseCheck(after delaySeconds: Double) {
+        collapseWorkItem?.cancel()
+        let work = DispatchWorkItem {
+            Task { @MainActor in
+                guard !store.isPinnedExpanded, store.isExpanded else { return }
+                // Wait while a modal sheet, file panel, or popup NSMenu is presented, then re-check instead of getting stuck
+                let hasPopupOrSheet = NSApp.windows.contains { win in
+                    guard win.isVisible else { return false }
+                    if win.isSheet { return true }
+                    let className = NSStringFromClass(type(of: win))
+                    return className.contains("NSMenuWindow") || className.contains("NSPopupMenuWindow")
+                }
+                if NSApp.modalWindow != nil || hasPopupOrSheet {
+                    scheduleCollapseCheck(after: 0.35)
+                    return
+                }
+                // If cursor moved back over the visible Notch panel while menu was open, keep it expanded
+                if let notchWin = NSApp.windows.first(where: { $0 is NotchIslandPanel && $0.isVisible }),
+                   notchWin.frame.contains(NSEvent.mouseLocation) {
+                    return
+                }
+                store.collapseIslandIfNotPinned()
+            }
+        }
+        collapseWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds, execute: work)
     }
 }
 

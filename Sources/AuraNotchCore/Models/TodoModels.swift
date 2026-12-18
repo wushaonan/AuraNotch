@@ -257,6 +257,9 @@ public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
     public var externalSource: TodoSyncSource?
     public var externalTaskId: String?
     public var externalProjectId: String?
+    public var externalRepeatFlag: String?
+    public var completedForDueDate: Date?
+    public var hasExplicitDueDate: Bool
 
     public var isCompleted: Bool {
         status == .completed
@@ -281,7 +284,10 @@ public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
         isExpandedInIsland: Bool = false,
         externalSource: TodoSyncSource? = nil,
         externalTaskId: String? = nil,
-        externalProjectId: String? = nil
+        externalProjectId: String? = nil,
+        externalRepeatFlag: String? = nil,
+        completedForDueDate: Date? = nil,
+        hasExplicitDueDate: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -298,6 +304,9 @@ public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
         self.externalSource = externalSource
         self.externalTaskId = externalTaskId
         self.externalProjectId = externalProjectId
+        self.externalRepeatFlag = externalRepeatFlag
+        self.completedForDueDate = completedForDueDate
+        self.hasExplicitDueDate = hasExplicitDueDate
     }
 
     public init(from decoder: Decoder) throws {
@@ -317,6 +326,9 @@ public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
         self.externalSource = try? c.decodeIfPresent(TodoSyncSource.self, forKey: .externalSource)
         self.externalTaskId = try c.decodeIfPresent(String.self, forKey: .externalTaskId)
         self.externalProjectId = try c.decodeIfPresent(String.self, forKey: .externalProjectId)
+        self.externalRepeatFlag = try c.decodeIfPresent(String.self, forKey: .externalRepeatFlag)
+        self.completedForDueDate = try c.decodeIfPresent(Date.self, forKey: .completedForDueDate)
+        self.hasExplicitDueDate = try c.decodeIfPresent(Bool.self, forKey: .hasExplicitDueDate) ?? true
     }
 }
 
@@ -436,7 +448,7 @@ public struct CalendarGridGenerator: Sendable {
             dayNumber: dayNum,
             weekdayShortName: weekdayLabels[weekdayIdx],
             isCurrentMonth: isCurrentMonth,
-            isToday: calendar.isDate(date, inSameDayAs: referenceDate),
+            isToday: calendar.isDateInToday(date),
             completedTasksCount: completedCount,
             totalTasksCount: matchingTodos.count,
             focusMinutes: focusMins

@@ -178,12 +178,14 @@ public struct QuickActionShortcut: Identifiable, Codable, Equatable, Sendable {
     public enum ActionKind: String, Codable, Sendable {
         case toggleDarkMode
         case interactiveScreenshot
+        case scrollingScreenshot
         case lockScreen
         case cleanClipboard
         case toggleDesktopIcons
         case openActivityMonitor
         case triggerHydrationAlert
         case openFloatingAICapsule
+        case cleanMemoryAndDisk
     }
 
     public init(
@@ -220,6 +222,14 @@ public struct QuickActionShortcut: Identifiable, Codable, Equatable, Sendable {
             actionKind: .interactiveScreenshot
         ),
         QuickActionShortcut(
+            id: "scrolling_screenshot",
+            title: "滚动长截屏",
+            subtitle: "框选区域后滚动自动无缝拼接长图",
+            sfSymbol: "rectangle.expand.vertical",
+            accentHex: "#0EA5E9",
+            actionKind: .scrollingScreenshot
+        ),
+        QuickActionShortcut(
             id: "ai_capsule",
             title: "唤起 AI 悬浮胶囊",
             subtitle: "快捷键 ⌥+1 随时提问",
@@ -242,6 +252,14 @@ public struct QuickActionShortcut: Identifiable, Codable, Equatable, Sendable {
             sfSymbol: "menubar.dock.rectangle",
             accentHex: "#F59E0B",
             actionKind: .toggleDesktopIcons
+        ),
+        QuickActionShortcut(
+            id: "clean_memory_disk",
+            title: "清理缓存释放空间",
+            subtitle: "释放内存缓存与临时归档文件",
+            sfSymbol: "sparkles.rectangle.stack",
+            accentHex: "#14B8A6",
+            actionKind: .cleanMemoryAndDisk
         ),
         QuickActionShortcut(
             id: "lock_screen",
@@ -268,7 +286,13 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
 
     // Geometry, Display & Responsiveness
     public var selectedScreenIndex: Int
+    /// Collapsed (compact) island horizontal width offset in points.
+    public var compactWidthOffset: Double
+    /// Collapsed (compact) island vertical height offset in points.
+    public var compactHeightOffset: Double
+    /// Expanded island horizontal width offset in points.
     public var widthOffset: Double
+    /// Expanded island vertical height offset in points.
     public var heightOffset: Double
     public var collapseDebounceMs: Int
     public var expandOnHover: Bool
@@ -320,6 +344,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
     public var wecomICSURL: String
     public var enableAutomaticUpdateCheck: Bool
     public var appLanguage: AppLanguage
+    public var enableResourceGuardAlerts: Bool
 
     public init(
         morphology: NotchMorphology = .classicNotch,
@@ -332,6 +357,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         showPinButtonInNotch: Bool = true,
         hideInFullscreenApps: Bool = false,
         selectedScreenIndex: Int = 0,
+        compactWidthOffset: Double = 0,
+        compactHeightOffset: Double = 0,
         widthOffset: Double = 0,
         heightOffset: Double = 0,
         collapseDebounceMs: Int = 150,
@@ -371,7 +398,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         enableSystemCalendarSync: Bool = false,
         wecomICSURL: String = "",
         enableAutomaticUpdateCheck: Bool = true,
-        appLanguage: AppLanguage = .system
+        appLanguage: AppLanguage = .system,
+        enableResourceGuardAlerts: Bool = true
     ) {
         self.morphology = morphology
         self.materialStyle = materialStyle
@@ -383,6 +411,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.showPinButtonInNotch = showPinButtonInNotch
         self.hideInFullscreenApps = hideInFullscreenApps
         self.selectedScreenIndex = max(0, selectedScreenIndex)
+        self.compactWidthOffset = compactWidthOffset
+        self.compactHeightOffset = compactHeightOffset
         self.widthOffset = widthOffset
         self.heightOffset = heightOffset
         self.collapseDebounceMs = collapseDebounceMs
@@ -423,12 +453,13 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.wecomICSURL = wecomICSURL
         self.enableAutomaticUpdateCheck = enableAutomaticUpdateCheck
         self.appLanguage = appLanguage
+        self.enableResourceGuardAlerts = enableResourceGuardAlerts
     }
 
     enum CodingKeys: String, CodingKey {
         case morphology, materialStyle, leftBadgeStyle, rightWingMode, customSymbolName, notchPetStyle
         case showPullCordAnimation, showPinButtonInNotch, hideInFullscreenApps
-        case selectedScreenIndex, widthOffset, heightOffset, collapseDebounceMs, expandOnHover, nonActivatingHoverMode
+        case selectedScreenIndex, compactWidthOffset, compactHeightOffset, widthOffset, heightOffset, collapseDebounceMs, expandOnHover, nonActivatingHoverMode
         case enabledCockpitWidgets, adaptiveStretchWidgets
         case scratchpadText, scratchpadColorTheme, scratchpadFontSize
         case showSongTitleInCompact, showLyricsInCompact, enableBottomLeftLyricDanmaku, preferredMusicSource, customLyricsLRC
@@ -436,7 +467,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         case enableHydrationReminder, hydrationIntervalMinutes, enableSedentaryReminder, sedentaryIntervalMinutes
         case enableBedtimeReminder, bedtimeHour, enableChargingAnimation, enableActiveAppLinkageNotification, notificationSoundEnabled
         case weatherCity, didaSync, openCode
-        case enableClipboardHistory, enableHardwareHUD, enableBluetoothPopup, enableSystemCalendarSync, wecomICSURL, enableAutomaticUpdateCheck, appLanguage
+        case enableClipboardHistory, enableHardwareHUD, enableBluetoothPopup, enableSystemCalendarSync, wecomICSURL, enableAutomaticUpdateCheck, appLanguage, enableResourceGuardAlerts
     }
 
     public init(from decoder: Decoder) throws {
@@ -454,6 +485,10 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.selectedScreenIndex = max(0, (try? c.decodeIfPresent(Int.self, forKey: .selectedScreenIndex)) ?? d.selectedScreenIndex)
         self.widthOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .widthOffset)) ?? d.widthOffset, -300), 300)
         self.heightOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .heightOffset)) ?? d.heightOffset, -160), 260)
+        // Migrate legacy configs seamlessly: if `compactWidthOffset` was not persisted yet, inherit previous `widthOffset` clamped to compact bounds
+        let decodedCompactW = (try? c.decodeIfPresent(Double.self, forKey: .compactWidthOffset)) ?? self.widthOffset
+        self.compactWidthOffset = min(max(decodedCompactW, -160), 240)
+        self.compactHeightOffset = min(max((try? c.decodeIfPresent(Double.self, forKey: .compactHeightOffset)) ?? d.compactHeightOffset, -18), 40)
         self.collapseDebounceMs = min(max((try? c.decodeIfPresent(Int.self, forKey: .collapseDebounceMs)) ?? d.collapseDebounceMs, 50), 2000)
         self.expandOnHover = (try? c.decodeIfPresent(Bool.self, forKey: .expandOnHover)) ?? d.expandOnHover
         self.nonActivatingHoverMode = (try? c.decodeIfPresent(Bool.self, forKey: .nonActivatingHoverMode)) ?? d.nonActivatingHoverMode
@@ -497,6 +532,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         self.wecomICSURL = (try? c.decodeIfPresent(String.self, forKey: .wecomICSURL)) ?? d.wecomICSURL
         self.enableAutomaticUpdateCheck = (try? c.decodeIfPresent(Bool.self, forKey: .enableAutomaticUpdateCheck)) ?? d.enableAutomaticUpdateCheck
         self.appLanguage = (try? c.decodeIfPresent(AppLanguage.self, forKey: .appLanguage)) ?? d.appLanguage
+        self.enableResourceGuardAlerts = (try? c.decodeIfPresent(Bool.self, forKey: .enableResourceGuardAlerts)) ?? d.enableResourceGuardAlerts
     }
 
     /// Encodes all user preferences while intentionally excluding `aiAPIKey`,
@@ -513,6 +549,8 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         try c.encode(showPinButtonInNotch, forKey: .showPinButtonInNotch)
         try c.encode(hideInFullscreenApps, forKey: .hideInFullscreenApps)
         try c.encode(selectedScreenIndex, forKey: .selectedScreenIndex)
+        try c.encode(compactWidthOffset, forKey: .compactWidthOffset)
+        try c.encode(compactHeightOffset, forKey: .compactHeightOffset)
         try c.encode(widthOffset, forKey: .widthOffset)
         try c.encode(heightOffset, forKey: .heightOffset)
         try c.encode(collapseDebounceMs, forKey: .collapseDebounceMs)
@@ -553,6 +591,7 @@ public struct AuraNotchSettings: Codable, Equatable, Sendable {
         try c.encode(wecomICSURL, forKey: .wecomICSURL)
         try c.encode(enableAutomaticUpdateCheck, forKey: .enableAutomaticUpdateCheck)
         try c.encode(appLanguage, forKey: .appLanguage)
+        try c.encode(enableResourceGuardAlerts, forKey: .enableResourceGuardAlerts)
     }
 }
 

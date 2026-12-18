@@ -342,7 +342,8 @@ public struct NotchCockpitTabView: View {
             Spacer(minLength: 0)
 
             HStack {
-                Text("今日已完成 \(store.pomodoroSessions.count) 个番茄周期")
+                let todayCount = store.pomodoroSessions.filter { Calendar.current.isDateInToday($0.completedAt) }.count
+                Text("今日已完成 \(todayCount) 个番茄周期")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer()

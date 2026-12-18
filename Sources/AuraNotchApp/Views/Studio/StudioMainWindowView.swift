@@ -9,6 +9,7 @@ public struct StudioMainWindowView: View {
     @State private var newKanbanTodoCategory: String = "工作"
     @State private var newKanbanTodoPriority: TodoPriority = .high
     @State private var showDidaOAuthConfig: Bool = false
+    @State private var isAccessibilityTrusted: Bool = MusicNowPlayingService.isAccessibilityTrusted
 
     public init(store: AuraNotchStore) {
         self.store = store
@@ -76,11 +77,16 @@ public struct StudioMainWindowView: View {
             // Quick Expand Notch Action Bar
             HStack(spacing: 8) {
                 Button {
-                    store.expandIsland()
+                    if store.isExpanded {
+                        store.isPinnedExpanded = false
+                        store.collapseIslandIfNotPinned()
+                    } else {
+                        store.expandIsland()
+                    }
                 } label: {
                     Label(
                         store.isExpanded
-                            ? AuraL10n.t("刘海岛已展开", en: "Notch Expanded")
+                            ? AuraL10n.t("收起顶部刘海岛", en: "Collapse Notch")
                             : AuraL10n.t("展开顶部刘海岛", en: "Expand Notch"),
                         systemImage: "menubar.dock.rectangle.badge.record"
                     )
@@ -146,8 +152,8 @@ public struct StudioMainWindowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Circle().fill(Color(hex: "#10B981")).frame(width: 7, height: 7)
-                    Text("CPU \(store.systemStatus.cpuUsagePercent)% · 内存 \(store.systemStatus.memoryUsagePercent)%")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    Text("CPU \(store.systemStatus.cpuUsagePercent)% · 内存 \(store.systemStatus.memoryUsagePercent)% · 磁盘 \(String(format: "%.0fG", store.systemStatus.diskFreeGB))")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.75))
                     Spacer()
                     Text("↓\(store.systemStatus.downloadSpeedText)")
@@ -345,6 +351,9 @@ public struct StudioMainWindowView: View {
                         }
                     }
 
+                    Toggle("鼠标悬停刘海时自动展开 (关闭后仅点击或 ⌥~ 展开)", isOn: $store.settings.expandOnHover)
+                    Toggle("收起态显示歌曲标题 (与歌词均关闭时收起态更窄)", isOn: $store.settings.showSongTitleInCompact)
+                    Toggle("收起态显示滚动歌词", isOn: $store.settings.showLyricsInCompact)
                     Toggle("显示刘海底部灵动吊绳动画 (点击可拉动展开)", isOn: $store.settings.showPullCordAnimation)
                     Toggle("显示灵动岛顶部锁定展开 (Pin) 按钮", isOn: $store.settings.showPinButtonInNotch)
                     Toggle("非抢占式悬停模式 (鼠标滑过灵动岛不改变当前前台应用)", isOn: $store.settings.nonActivatingHoverMode)
@@ -360,16 +369,58 @@ public struct StudioMainWindowView: View {
 
                     Divider().opacity(0.2)
 
+                    Text(AuraL10n.t("收起态尺寸（顶部常驻条）", en: "Collapsed Bar Size"))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+
                     HStack {
-                        Text("灵动岛宽度补偿 (\(Int(store.settings.widthOffset)) pt)")
+                        Text(AuraL10n.t("收起态宽度补偿 (\(Int(store.settings.compactWidthOffset)) pt)", en: "Collapsed Width (\(Int(store.settings.compactWidthOffset)) pt)"))
                             .font(.system(size: 12))
-                        Slider(value: $store.settings.widthOffset, in: -80...200, step: 4)
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.compactWidthOffset, in: -120...160, step: 4)
                     }
 
                     HStack {
-                        Text("灵动岛高度补偿 (\(Int(store.settings.heightOffset)) pt)")
+                        Text(AuraL10n.t("收起态高度补偿 (\(Int(store.settings.compactHeightOffset)) pt)", en: "Collapsed Height (\(Int(store.settings.compactHeightOffset)) pt)"))
                             .font(.system(size: 12))
-                        Slider(value: $store.settings.heightOffset, in: -6...60, step: 2)
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.compactHeightOffset, in: -14...28, step: 2)
+                    }
+
+                    Text(AuraL10n.t("展开态尺寸（悬停 / 点击展开面板）", en: "Expanded Panel Size"))
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+
+                    HStack {
+                        Text(AuraL10n.t("展开态宽度补偿 (\(Int(store.settings.widthOffset)) pt)", en: "Expanded Width (\(Int(store.settings.widthOffset)) pt)"))
+                            .font(.system(size: 12))
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.widthOffset, in: -140...220, step: 4)
+                    }
+
+                    HStack {
+                        Text(AuraL10n.t("展开态高度补偿 (\(Int(store.settings.heightOffset)) pt)", en: "Expanded Height (\(Int(store.settings.heightOffset)) pt)"))
+                            .font(.system(size: 12))
+                            .frame(width: 170, alignment: .leading)
+                        Slider(value: $store.settings.heightOffset, in: -90...140, step: 4)
+                    }
+
+                    if store.settings.compactWidthOffset != 0
+                        || store.settings.compactHeightOffset != 0
+                        || store.settings.widthOffset != 0
+                        || store.settings.heightOffset != 0 {
+                        HStack {
+                            Spacer()
+                            Button(AuraL10n.t("一键重置全部尺寸", en: "Reset All Sizes")) {
+                                store.settings.compactWidthOffset = 0
+                                store.settings.compactHeightOffset = 0
+                                store.settings.widthOffset = 0
+                                store.settings.heightOffset = 0
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
                     }
 
                     HStack {
@@ -866,6 +917,42 @@ public struct StudioMainWindowView: View {
                 .padding(16)
                 .background(studioCardSurface)
 
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(isAccessibilityTrusted ? Color(hex: "#10B981") : Color(hex: "#F59E0B"))
+                    .frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isAccessibilityTrusted ? "汽水音乐辅助功能精准同步已启用" : "汽水音乐实时进度对齐（需辅助功能权限）")
+                        .font(.system(size: 12.5, weight: .bold))
+                    Text(isAccessibilityTrusted
+                         ? "保持汽水音乐窗口开启（可在后台其他窗口之后），暂停、拖动进度条与隔夜续播将自动对齐。"
+                         : "授权 macOS 辅助功能后，可直接读取汽水音乐底栏真实进度，解决暂停/拖动/隔夜续播歌词错位。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                Spacer()
+                Button("刷新状态") {
+                    isAccessibilityTrusted = MusicNowPlayingService.isAccessibilityTrusted
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                if !isAccessibilityTrusted {
+                    Button("前往授权") {
+                        MusicNowPlayingService.requestAccessibilityPermission()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            }
+            .padding(14)
+            .background(studioCardSurface)
+            .onAppear {
+                isAccessibilityTrusted = MusicNowPlayingService.isAccessibilityTrusted
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                isAccessibilityTrusted = MusicNowPlayingService.isAccessibilityTrusted
+            }
+
             VStack(alignment: .leading, spacing: 10) {
                 Label("自定义 LRC 流光歌词导入", systemImage: "music.note.list")
                     .font(.system(size: 14, weight: .bold))
@@ -1029,8 +1116,13 @@ public struct StudioMainWindowView: View {
                     )
                 } else {
                     HStack(spacing: 12) {
-                        TextField("API Base URL (如 https://api.deepseek.com/v1)", text: $store.settings.customAIBaseURL)
-                            .textFieldStyle(.roundedBorder)
+                        if store.settings.selectedAIModel == .customOpenAI {
+                            TextField("API Base URL (如 https://api.deepseek.com/v1)", text: $store.settings.customAIBaseURL)
+                                .textFieldStyle(.roundedBorder)
+                            TextField("模型名称 (如 deepseek-chat)", text: $store.settings.customAIModelName)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 190)
+                        }
                         SecureField("API Key（安全存储于 macOS 钥匙串 Keychain）", text: $store.settings.aiAPIKey)
                             .textFieldStyle(.roundedBorder)
                     }
@@ -1092,7 +1184,26 @@ public struct StudioMainWindowView: View {
                 Toggle("调节音量 / 屏幕亮度时展示刘海动态进度条 HUD", isOn: $store.settings.enableHardwareHUD)
                 Toggle("蓝牙 / AirPods 连接或断开时展示灵动岛弹窗", isOn: $store.settings.enableBluetoothPopup)
                 Toggle("自动记录剪贴板历史（自动跳过密码管理器敏感内容）", isOn: $store.settings.enableClipboardHistory)
+                Toggle("内存 (≥88%) / 磁盘 (<15 GB) 阈值预警与自动释放自身缓存", isOn: $store.settings.enableResourceGuardAlerts)
                 Toggle("通知触发时播放清脆提示音效", isOn: $store.settings.notificationSoundEnabled)
+
+                Divider().opacity(0.2)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("缓存与临时空间维护")
+                            .font(.system(size: 12.5, weight: .bold))
+                        Text("自动监听系统内存压力并定期清理 AuraNotch 过期临时归档（不删第三方软件数据）。当前内存 \(store.systemStatus.memoryUsagePercent)% · 磁盘可用 \(String(format: "%.1f GB", store.systemStatus.diskFreeGB))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                    Spacer()
+                    Button("立即清理缓存与临时文件") {
+                        store.performMemoryAndDiskCleanup(manual: true)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
             }
             .padding(16)
             .background(studioCardSurface)

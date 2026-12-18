@@ -185,6 +185,11 @@ public struct NotchAIChatTabView: View {
                         }
                     }
                 }
+                .onChange(of: store.aiMessages.last?.content.count ?? 0) { _, _ in
+                    if let lastId = store.aiMessages.last?.id {
+                        proxy.scrollTo(lastId, anchor: .bottom)
+                    }
+                }
             }
 
             // Attached image pills if any ("智能协作新增图片支持（需拖动图片到刘海区域）")
@@ -260,20 +265,32 @@ public struct NotchAIChatTabView: View {
                 }
                 .frame(height: 28)
 
-                Button {
-                    sendInput()
-                } label: {
-                    Image(systemName: "paperplane.circle.fill")
-                        .font(.system(size: 21))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [Color(hex: "#38BDF8"), Color(hex: "#A855F7")],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                if store.isAIGenerating {
+                    Button {
+                        store.cancelAIGeneration()
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 21))
+                            .foregroundStyle(Color(hex: "#EF4444"))
+                    }
+                    .buttonStyle(.plain)
+                    .help("停止生成")
+                } else {
+                    Button {
+                        sendInput()
+                    } label: {
+                        Image(systemName: "paperplane.circle.fill")
+                            .font(.system(size: 21))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [Color(hex: "#38BDF8"), Color(hex: "#A855F7")],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                             )
-                        )
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(10)
@@ -302,11 +319,22 @@ public struct NotchAIChatTabView: View {
                 Text(msg.modelBadge)
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(msg.role == .user ? Color(hex: "#A855F7") : Color(hex: "#38BDF8"))
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(msg.content, forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .help("复制内容")
             }
 
-            Text(.init(msg.content))
+            Text(LocalizedStringKey(msg.content))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.white.opacity(0.94))
+                .textSelection(.enabled)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(
@@ -386,10 +414,12 @@ public struct NotchAIChatTabView: View {
     }
 
     private func pickImageForAI() {
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [.image]
         if panel.runModal() == .OK {
             store.attachImagesForAI(urls: panel.urls)
         }

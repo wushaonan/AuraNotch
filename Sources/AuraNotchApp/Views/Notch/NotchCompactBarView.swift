@@ -3,37 +3,112 @@ import AuraNotchCore
 
 public struct NotchCompactBarView: View {
     @ObservedObject public var store: AuraNotchStore
-    public let hardwareNotchWidth: Double
+    public let geometry: ScreenNotchGeometry
+    public let allowBottomLyricsStrip: Bool
 
-    public init(store: AuraNotchStore, hardwareNotchWidth: Double) {
+    public init(store: AuraNotchStore, geometry: ScreenNotchGeometry, allowBottomLyricsStrip: Bool = true) {
         self.store = store
-        self.hardwareNotchWidth = hardwareNotchWidth
+        self.geometry = geometry
+        self.allowBottomLyricsStrip = allowBottomLyricsStrip
+    }
+
+    private var centeredLyricText: String? {
+        guard store.settings.rightWingMode == .lyricsTicker else { return nil }
+        if store.settings.showLyricsInCompact, let line = store.currentAndNextLyric.current, !line.text.isEmpty {
+            return line.text
+        }
+        if store.settings.showSongTitleInCompact, !store.nowPlaying.title.isEmpty {
+            return store.nowPlaying.title
+        }
+        return nil
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            // Left Wing (Completely to the left of the physical camera housing)
-            HStack(spacing: 6) {
-                leftWingView
-                if store.settings.notchPetStyle != .none {
-                    NotchCompactWalkingPet(motion: store.motion, petStyle: store.settings.notchPetStyle)
+        if geometry.hasPhysicalNotch {
+            // Built-in MacBook notch: Row 1 flanks the hardware camera, Row 2 shows centered lyrics right below the notch
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    // Left Wing (Completely to the left of the physical camera housing)
+                    HStack(spacing: 6) {
+                        leftWingView
+                        if store.settings.notchPetStyle != .none {
+                            NotchCompactWalkingPet(motion: store.motion, petStyle: store.settings.notchPetStyle)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 6)
+
+                    // Center Physical Camera Notch Safe Cutout (Strictly empty so nothing is hidden behind the hardware camera)
+                    Color.clear
+                        .frame(width: max(80, geometry.hardwareNotchWidth + 8))
+
+                    // Right Wing (Completely to the right of the physical camera housing)
+                    Group {
+                        if allowBottomLyricsStrip && centeredLyricText != nil {
+                            HStack(spacing: 5) {
+                                NotchCompactSpectrumBars(motion: store.motion, accentHex: store.nowPlaying.accentHex)
+                                Image(systemName: store.nowPlaying.isPlaying ? "music.note" : "pause.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(Color(hex: store.nowPlaying.accentHex))
+                            }
+                        } else {
+                            rightWingView
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.leading, 6)
+                    .padding(.trailing, 14)
+                }
+                .frame(height: min(CGFloat(geometry.menuBarHeight), CGFloat(geometry.compactHeight)))
+
+                if allowBottomLyricsStrip, let lyric = centeredLyricText {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color(hex: store.nowPlaying.accentHex))
+                            .frame(width: 5, height: 5)
+                        Text(lyric)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 2)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 22)
-            .padding(.trailing, 6)
+            .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            // External monitor without physical notch: render lyrics directly in the center of the top bar
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    leftWingView
+                    if store.settings.notchPetStyle != .none {
+                        NotchCompactWalkingPet(motion: store.motion, petStyle: store.settings.notchPetStyle)
+                    }
+                }
+                .padding(.leading, 12)
 
-            // Center Physical Camera Notch Safe Cutout (Strictly empty so nothing is hidden behind the hardware camera)
-            Color.clear
-                .frame(width: max(80, hardwareNotchWidth + 8))
-
-            // Right Wing (Completely to the right of the physical camera housing)
-            rightWingView
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 6)
-                .padding(.trailing, 22)
+                if let lyric = centeredLyricText {
+                    HStack(spacing: 6) {
+                        NotchCompactSpectrumBars(motion: store.motion, accentHex: store.nowPlaying.accentHex)
+                        Text(lyric)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.trailing, 12)
+                } else {
+                    Spacer(minLength: 8)
+                    rightWingView
+                        .padding(.trailing, 12)
+                }
+            }
+            .frame(maxHeight: .infinity)
         }
-        .frame(maxHeight: .infinity)
     }
 
     @ViewBuilder

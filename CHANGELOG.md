@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security & Breaking Notes (`auranotch://` URL Bridge)
+- Direct builds generate a local bridge token at `~/.config/auranotch/bridge.token` (`0600`). All state-mutating/UI-spoofable URL routes (`notify`, `progress`, `clear-progress`, `pomodoro`) now require `&token=<bridge.token>` when a bridge token is active, while unauthenticated `auranotch://ask` links safely populate the AI draft input instead of auto-sending. `Scripts/auranotch-cli` automatically reads and appends this token for every command.
+
 ## [1.2.1] - 2026-12-16
 
 ### Added

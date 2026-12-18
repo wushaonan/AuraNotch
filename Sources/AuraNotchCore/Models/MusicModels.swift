@@ -4,6 +4,7 @@ public enum MusicPlayerSource: String, CaseIterable, Codable, Identifiable, Send
     case autoDetect = "autoDetect"
     case appleMusic = "appleMusic"
     case spotify = "spotify"
+    case sodaMusic = "sodaMusic"
     case browserMedia = "browserMedia"
     case ambientSynth = "ambientSynth"
 
@@ -14,6 +15,7 @@ public enum MusicPlayerSource: String, CaseIterable, Codable, Identifiable, Send
         case .autoDetect: return "自动识别系统播放源"
         case .appleMusic: return "Apple Music"
         case .spotify: return "Spotify"
+        case .sodaMusic: return "汽水音乐"
         case .browserMedia: return "Safari / Chrome 网页音频"
         case .ambientSynth: return "内置心流声场 (离线可用)"
         }
@@ -24,6 +26,7 @@ public enum MusicPlayerSource: String, CaseIterable, Codable, Identifiable, Send
         case .autoDetect: return "waveform.badge.magnifyingglass"
         case .appleMusic: return "music.note"
         case .spotify: return "dot.radiowaves.left.and.right"
+        case .sodaMusic: return "bubbles.and.sparkles.fill"
         case .browserMedia: return "safari.fill"
         case .ambientSynth: return "sparkles.tv.fill"
         }
@@ -163,6 +166,22 @@ public struct LRCParser {
             guard !trimmed.isEmpty else { continue }
 
             if trimmed.hasPrefix("["), trimmed.contains("]") {
+                // Support KRC/QRC karaoke millisecond lines: [38896,4287]<0,164,0>词<...>
+                if let end = trimmed.firstIndex(of: "]") {
+                    let bracketBody = trimmed[trimmed.index(after: trimmed.startIndex)..<end]
+                    let krcParts = bracketBody.split(separator: ",", omittingEmptySubsequences: false)
+                    if krcParts.count == 2,
+                       let startMs = Double(krcParts[0]),
+                       Double(krcParts[1]) != nil {
+                        let rawText = trimmed[trimmed.index(after: end)...]
+                        let cleaned = stripInlineAngleTags(rawText).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty {
+                            result.append(LyricLine(timeSeconds: startMs / 1000.0, text: cleaned))
+                        }
+                        continue
+                    }
+                }
+
                 var remaining = trimmed[...]
                 var timestamps: [Double] = []
                 while remaining.first == "[", let end = remaining.firstIndex(of: "]") {
@@ -177,7 +196,8 @@ public struct LRCParser {
 
                 // Ignore metadata and empty cues, but preserve bracketed text after timestamps.
                 guard !timestamps.isEmpty, !remaining.isEmpty else { continue }
-                let text = String(remaining)
+                let text = stripInlineAngleTags(remaining).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
                 for timestamp in timestamps {
                     result.append(LyricLine(timeSeconds: timestamp, text: text))
                 }
@@ -189,6 +209,23 @@ public struct LRCParser {
         }
 
         return result.sorted { $0.timeSeconds < $1.timeSeconds }
+    }
+
+    private static func stripInlineAngleTags(_ input: Substring) -> String {
+        guard input.contains("<") else { return String(input) }
+        var output = String()
+        output.reserveCapacity(input.count)
+        var insideTag = false
+        for ch in input {
+            if ch == "<" {
+                insideTag = true
+            } else if ch == ">" {
+                insideTag = false
+            } else if !insideTag {
+                output.append(ch)
+            }
+        }
+        return output
     }
 
     /// Resolves the current active lyric line and the next upcoming lyric line for a given playback time.

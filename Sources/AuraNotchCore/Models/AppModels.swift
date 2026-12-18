@@ -321,19 +321,21 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
         leftAuxiliaryWidth: Double?,
         rightAuxiliaryWidth: Double?,
         systemStatusBarThickness: Double,
+        compactWidthOffset: Double = 0,
+        compactHeightOffset: Double = 0,
         userWidthOffset: Double = 0,
         userHeightOffset: Double = 0,
-        hideSongTextInCompact: Bool = false
+        hideSongTextInCompact: Bool = false,
+        showCenteredLyricsStrip: Bool = false
     ) {
         self.screenWidth = screenWidth
         self.screenHeight = screenHeight
         self.hasPhysicalNotch = safeAreaTop > 0
 
         if safeAreaTop > 0 {
-            // Built-in MacBook screen with physical camera housing notch
-            // On MacBook Pro 14"/16", safeAreaTop is 32pt while physical menu bar / notch depth is ~38pt.
-            // Using max(safeAreaTop + 4, 36) perfectly covers the bottom white border of the menu bar.
-            let notchBarHeight = max(safeAreaTop + 4.0, 36.0)
+            // Built-in MacBook screen with physical camera housing notch:
+            // align top row flush with safeAreaTop, plus optional 20pt centered lyrics row directly underneath.
+            let notchBarHeight = max(safeAreaTop, 32.0)
             self.menuBarHeight = notchBarHeight
             if let leftW = leftAuxiliaryWidth, let rightW = rightAuxiliaryWidth, leftW > 0, rightW > 0 {
                 let rawNotch = screenWidth - leftW - rightW
@@ -341,25 +343,38 @@ public struct ScreenNotchGeometry: Equatable, Sendable {
             } else {
                 self.hardwareNotchWidth = 188
             }
-            // Compact height matches physical notch height so it blends seamlessly
-            self.compactHeight = max(32, notchBarHeight + userHeightOffset)
+            let lyricsStripExtra: Double = showCenteredLyricsStrip ? 20.0 : 0.0
+            let baseCompactH = notchBarHeight + lyricsStripExtra
+            let minCompactH = showCenteredLyricsStrip ? (notchBarHeight + 12.0) : max(24.0, notchBarHeight - 8.0)
+            let maxCompactH = baseCompactH + 28.0
+            self.compactHeight = min(max(baseCompactH + compactHeightOffset, minCompactH), maxCompactH)
         } else {
-            // External monitor or non-notch Mac: match systemStatusBarThickness so it never pierces below the menu bar
+            // External monitor or non-notch Mac: match systemStatusBarThickness by default so it never pierces below the menu bar
+            // while allowing explicit user height customization via `compactHeightOffset`.
             let cleanBar = max(24, min(32, systemStatusBarThickness))
             self.menuBarHeight = cleanBar
             self.hardwareNotchWidth = 140
-            self.compactHeight = max(22, cleanBar + userHeightOffset)
+            self.compactHeight = min(max(cleanBar + compactHeightOffset, 22.0), 64.0)
         }
 
-        let wingWidth: Double = hideSongTextInCompact ? 76 : 128
-        let rawCompactW = self.hardwareNotchWidth + (wingWidth * 2) + userWidthOffset
-        self.compactWidth = min(max(rawCompactW, 240), screenWidth - 80)
+        let wingWidth: Double
+        if hideSongTextInCompact {
+            wingWidth = 56
+        } else if self.hasPhysicalNotch && showCenteredLyricsStrip {
+            // Lyrics render centered under the notch, so side wings stay slim and avoid crowding menu bar icons
+            wingWidth = 64
+        } else {
+            wingWidth = 86
+        }
+        let minCompactW = max(200.0, self.hardwareNotchWidth + 32.0)
+        let rawCompactW = self.hardwareNotchWidth + (wingWidth * 2) + compactWidthOffset
+        self.compactWidth = min(max(rawCompactW, minCompactW), screenWidth - 80)
 
-        let rawExpandedW = 736.0 + userWidthOffset
-        self.expandedWidth = min(max(rawExpandedW, 560), screenWidth - 40)
+        let rawExpandedW = 640.0 + userWidthOffset
+        self.expandedWidth = min(max(rawExpandedW, 540), screenWidth - 40)
 
-        let rawExpandedH = 366.0 + userHeightOffset
-        self.expandedHeight = min(max(rawExpandedH, 260), screenHeight * 0.65)
+        let rawExpandedH = 316.0 + userHeightOffset
+        self.expandedHeight = min(max(rawExpandedH, 230), screenHeight * 0.65)
     }
 }
 

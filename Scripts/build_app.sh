@@ -87,6 +87,8 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
     <string>AuraNotch 需要读取系统日历中的企业微信/会议日程，以在刘海区域展示下一场会议倒计时与一键入会。</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>AuraNotch 需要监听蓝牙设备连接状态，以在连接 AirPods 或键鼠时展示灵动岛弹窗。</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>AuraNotch 需要屏幕录制权限以在您框选区域后实时捕获并无缝拼接滚动长截屏。</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -103,9 +105,16 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
 EOF
 
 ENTITLEMENTS="${AURA_ENTITLEMENTS:-$PROJECT_DIR/Resources/AuraNotch-Direct.entitlements}"
-SIGN_IDENTITY="${AURA_SIGN_IDENTITY:--}"
+if [ -n "${AURA_SIGN_IDENTITY:-}" ]; then
+    SIGN_IDENTITY="$AURA_SIGN_IDENTITY"
+elif security find-identity -p codesigning 2>/dev/null | grep -q '"AuraNotch Local Dev"'; then
+    SIGN_IDENTITY="AuraNotch Local Dev"
+    echo "🔐 Using local code-signing identity: $SIGN_IDENTITY"
+else
+    SIGN_IDENTITY="-"
+fi
 SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
-if [ "$SIGN_IDENTITY" != "-" ]; then
+if [[ "$SIGN_IDENTITY" == Developer\ ID* ]] || [ "${AURA_NOTARIZE:-0}" = "1" ]; then
     SIGN_ARGS+=(--options runtime --timestamp)
 fi
 if [ -f "$ENTITLEMENTS" ]; then

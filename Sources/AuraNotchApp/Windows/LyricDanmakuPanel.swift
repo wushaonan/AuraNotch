@@ -120,25 +120,30 @@ public final class LyricDanmakuController {
     }
 
     private func bindState() {
-        store.$settings
-            .map { ($0.enableBottomLeftLyricDanmaku, $0.hideInFullscreenApps, $0.selectedScreenIndex) }
-            .removeDuplicates { $0 == $1 }
-            .receive(on: RunLoop.main)
-            .sink { [weak self] enabled, _, _ in
-                guard let self, let panel = self.panel else { return }
-                self.applyFullscreenBehavior(to: panel)
-                self.repositionPanel()
-                if enabled {
-                    if panel.contentView == nil {
-                        panel.contentView = NSHostingView(rootView: BottomLeftLyricDanmakuView(store: self.store))
-                    }
-                    panel.orderFrontRegardless()
-                } else {
-                    panel.orderOut(nil)
-                    panel.contentView = nil
+        Publishers.CombineLatest(
+            store.$settings.map { ($0.enableBottomLeftLyricDanmaku, $0.hideInFullscreenApps, $0.selectedScreenIndex) },
+            store.$nowPlaying.map(\.isPlaying)
+        )
+        .map { settingTuple, isPlaying in
+            (settingTuple.0 && isPlaying, settingTuple.1, settingTuple.2)
+        }
+        .removeDuplicates { $0 == $1 }
+        .receive(on: RunLoop.main)
+        .sink { [weak self] shouldShow, _, _ in
+            guard let self, let panel = self.panel else { return }
+            self.applyFullscreenBehavior(to: panel)
+            self.repositionPanel()
+            if shouldShow {
+                if panel.contentView == nil {
+                    panel.contentView = NSHostingView(rootView: BottomLeftLyricDanmakuView(store: self.store))
                 }
+                panel.orderFrontRegardless()
+            } else {
+                panel.orderOut(nil)
+                panel.contentView = nil
             }
-            .store(in: &cancellables)
+        }
+        .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: RunLoop.main)
