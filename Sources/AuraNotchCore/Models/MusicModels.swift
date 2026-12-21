@@ -211,27 +211,42 @@ public struct LRCParser {
         return result.sorted { $0.timeSeconds < $1.timeSeconds }
     }
 
+    /// Strips only well-formed karaoke timing tags such as `<0,164,0>` (KRC/QRC word timings).
+    /// Plain lyric text containing `<` (e.g. `1 < 2`, `a <b> c`) is preserved verbatim instead of being truncated.
     private static func stripInlineAngleTags(_ input: Substring) -> String {
         guard input.contains("<") else { return String(input) }
+        let chars = Array(input)
         var output = String()
-        output.reserveCapacity(input.count)
-        var insideTag = false
-        for ch in input {
-            if ch == "<" {
-                insideTag = true
-            } else if ch == ">" {
-                insideTag = false
-            } else if !insideTag {
-                output.append(ch)
+        output.reserveCapacity(chars.count)
+        var idx = 0
+        while idx < chars.count {
+            if chars[idx] == "<", let close = chars[(idx + 1)...].firstIndex(of: ">") {
+                let inner = String(chars[(idx + 1)..<close])
+                let parts = inner.split(separator: ",", omittingEmptySubsequences: false)
+                let isTimingTag = (2...4).contains(parts.count) && parts.allSatisfy { part in
+                    let token = part.trimmingCharacters(in: .whitespaces)
+                    return !token.isEmpty && token.allSatisfy(\.isNumber)
+                }
+                if isTimingTag {
+                    idx = close + 1
+                    continue
+                }
             }
+            output.append(chars[idx])
+            idx += 1
         }
         return output
     }
 
     /// Resolves the current active lyric line and the next upcoming lyric line for a given playback time.
+    /// Before the first lyric timestamp (e.g. instrumental intro), `current` is `nil`, `next` is the first line, and `index` is `-1`.
     public static func activeAndNextLine(in lyrics: [LyricLine], at elapsedSeconds: Double, loopDuration: Double = 42.0) -> (current: LyricLine?, next: LyricLine?, index: Int) {
         guard !lyrics.isEmpty else { return (nil, nil, 0) }
         let effectiveTime = loopDuration > 0 ? elapsedSeconds.truncatingRemainder(dividingBy: loopDuration) : elapsedSeconds
+
+        if effectiveTime < lyrics[0].timeSeconds {
+            return (nil, lyrics[0], -1)
+        }
 
         var activeIndex = 0
         for (idx, line) in lyrics.enumerated() {

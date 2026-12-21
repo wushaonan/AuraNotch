@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
-import Darwin
+// `mach_task_self_` is a C global; `@preconcurrency` keeps Mach port cleanup Swift 6 warning-free.
+@preconcurrency import Darwin
 import IOKit.ps
 
 public struct SystemStatusSnapshot: Equatable, Sendable {

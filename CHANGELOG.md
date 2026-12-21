@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Pomodoro cycle duration consistency (#7, #8)**: each phase now snapshots its active total duration when started. Editing focus/break settings or toggling auto-start while running or paused no longer changes the in-flight countdown, progress fraction, or recorded session minutes; fresh unstarted phases still pick up relevant duration edits, and new settings apply from the next cycle.
+- **LRC pre-first-timestamp lyrics (#9)**: before the first lyric timestamp `current` is now `nil`, `next` points to the first line, and `index == -1` (previously the first line was highlighted early during instrumental intros). Plain lyric text containing `<` is preserved instead of being stripped as a karaoke tag.
+- **Scrolling screenshot follow-ups**: serialized `ScrollingScreenshotStitcher` access across capture/cancel/compose tasks, included `AuraNotch_ScrollShot_*.png` temp files in self-cleanup, and clearing a developer Live Activity while a hardware HUD is showing no longer resurrects it after HUD dismissal.
+- **Swift 6 warning**: silenced the `mach_task_self_` concurrency warning in `SystemMonitorService` with `@preconcurrency import Darwin` while keeping Mach host port cleanup.
+
 ### Security & Breaking Notes (`auranotch://` URL Bridge)
 - Direct builds generate a local bridge token at `~/.config/auranotch/bridge.token` (`0600`). All state-mutating/UI-spoofable URL routes (`notify`, `progress`, `clear-progress`, `pomodoro`) now require `&token=<bridge.token>` when a bridge token is active, while unauthenticated `auranotch://ask` links safely populate the AI draft input instead of auto-sending. `Scripts/auranotch-cli` automatically reads and appends this token for every command.
 

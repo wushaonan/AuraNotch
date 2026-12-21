@@ -374,9 +374,10 @@ public final class ScrollingScreenshotController {
         let frameCount = hudModel.frameCount
 
         Task { [weak self] in
-            // Wait briefly if an in-flight capture is completing
+            // Wait for any in-flight append before composing; even if the bounded wait elapses,
+            // the stitcher's internal lock guarantees compose cannot race with append.
             var waits = 0
-            while self?.isCaptureInFlight == true && waits < 15 {
+            while self?.isCaptureInFlight == true && waits < 200 {
                 try? await Task.sleep(nanoseconds: 25_000_000)
                 waits += 1
             }
