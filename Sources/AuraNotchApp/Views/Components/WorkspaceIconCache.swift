@@ -21,5 +21,9 @@ enum WorkspaceIconCache {
             cache.setObject(image, forKey: key)
             return image
         }
+
+        func clear() {
+            cache.removeAllObjects()
+        }
     }
 }

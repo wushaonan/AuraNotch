@@ -142,11 +142,23 @@ public struct FloatingAICapsuleView: View {
             if let latestReply = store.aiMessages.last(where: { $0.role == .assistant }) {
                 Divider().background(Color.white.opacity(0.12))
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
+                    HStack(spacing: 6) {
+                        if store.isAIGenerating {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
                         Text(latestReply.modelBadge)
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Color(hex: "#38BDF8"))
                         Spacer()
+                        if store.isAIGenerating {
+                            Button("停止") {
+                                store.cancelAIGeneration()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color(hex: "#EF4444"))
+                        }
                         Button("在刘海岛内展开完整会话 →") {
                             store.activeNotchTab = .aiChat
                             store.expandIsland()
@@ -156,10 +168,11 @@ public struct FloatingAICapsuleView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.75))
                     }
-                    Text(.init(latestReply.content))
+                    Text(LocalizedStringKey(latestReply.content))
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.88))
-                        .lineLimit(4)
+                        .lineLimit(3)
+                        .textSelection(.enabled)
                 }
             }
         }
@@ -181,7 +194,8 @@ public struct FloatingAICapsuleView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         )
-        .shadow(color: .black.opacity(0.45), radius: 18, x: 0, y: 8)
+        .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
+        .padding(14)
     }
 
     private func submitQuery() {

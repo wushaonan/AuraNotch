@@ -56,11 +56,11 @@ public final class FloatingAICapsuleController {
 
     private func capsuleRect() -> NSRect {
         let screenFrame = targetScreen()?.frame ?? NSRect(x: 0, y: 0, width: 1512, height: 982)
-        let width: CGFloat = 580
-        let height: CGFloat = 155
+        let width: CGFloat = 608
+        let height: CGFloat = 196
         return NSRect(
             x: screenFrame.midX - width / 2,
-            y: screenFrame.maxY - 260,
+            y: screenFrame.maxY - 270,
             width: width,
             height: height
         )
@@ -74,8 +74,11 @@ public final class FloatingAICapsuleController {
             defer: false
         )
         p.isFloatingPanel = true
-        p.level = .floating
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Sit above NotchIslandPanel (statusWindow + 2) so opening AI Capsule while Notch is expanded is never occluded
+        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 3)
+        p.collectionBehavior = store.settings.hideInFullscreenApps
+            ? [.canJoinAllSpaces]
+            : [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
@@ -91,6 +94,11 @@ public final class FloatingAICapsuleController {
             .sink { [weak self] visible in
                 guard let self, let panel = self.panel else { return }
                 if visible {
+                    // Collapse expanded Notch when opening Floating AI Capsule to avoid overlapping panels
+                    if self.store.isExpanded {
+                        self.store.isPinnedExpanded = false
+                        self.store.collapseIslandIfNotPinned()
+                    }
                     panel.setFrame(self.capsuleRect(), display: false)
                     if panel.contentView == nil {
                         panel.contentView = NSHostingView(rootView: FloatingAICapsuleView(store: self.store))
@@ -105,11 +113,20 @@ public final class FloatingAICapsuleController {
             .store(in: &cancellables)
 
         store.$settings
-            .map { ($0.enableOption1FloatingCapsule, $0.enableOptionTildeNotchToggle) }
+            .map { ($0.enableOption1FloatingCapsule, $0.enableOptionTildeNotchToggle, $0.selectedScreenIndex, $0.hideInFullscreenApps) }
             .removeDuplicates { $0 == $1 }
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.syncCarbonHotKeyRegistrations()
+            .sink { [weak self] _, _, _, hideFullscreen in
+                guard let self else { return }
+                self.syncCarbonHotKeyRegistrations()
+                if let panel = self.panel {
+                    panel.collectionBehavior = hideFullscreen
+                        ? [.canJoinAllSpaces]
+                        : [.canJoinAllSpaces, .fullScreenAuxiliary]
+                    if self.store.isFloatingAICapsuleVisible {
+                        panel.setFrame(self.capsuleRect(), display: true)
+                    }
+                }
             }
             .store(in: &cancellables)
 
@@ -225,8 +242,19 @@ public final class FloatingAICapsuleController {
 
     @discardableResult
     private func handleLocalKeyEvent(_ event: NSEvent) -> Bool {
-        // Esc dismisses Floating AI Capsule or collapses the Notch island
+        // Esc dismisses Floating AI Capsule or collapses the Notch island (never hijack IME composition, sheets, or Studio)
         if event.keyCode == 53 {
+            if let keyWin = NSApp.keyWindow {
+                if keyWin.isSheet || keyWin.attachedSheet != nil {
+                    return false
+                }
+                if let textView = keyWin.firstResponder as? NSTextView, textView.hasMarkedText() {
+                    return false
+                }
+                if !(keyWin is FloatingAICapsulePanel) && !(keyWin is NotchIslandPanel) {
+                    return false
+                }
+            }
             if store.isFloatingAICapsuleVisible {
                 store.isFloatingAICapsuleVisible = false
                 return true

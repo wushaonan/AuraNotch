@@ -110,6 +110,8 @@ public final class AmbientAudioSynthesizer {
         var pinkB1: Float = 0
         var pinkB2: Float = 0
         var prevSample: Float = 0
+        // Lock-free xorshift32 PRNG for real-time audio safety (avoids locking SystemRandomNumberGenerator 48k+/sec)
+        var rngState: UInt32 = 0xA341_316C
         let selectedPreset = preset
         let meterRef = meter
 
@@ -121,8 +123,16 @@ public final class AmbientAudioSynthesizer {
             var highDiffSum: Float = 0
             var lastLfo: Float = 0
 
+            @inline(__always)
+            func nextUnitRandom() -> Float {
+                rngState ^= rngState << 13
+                rngState ^= rngState >> 17
+                rngState ^= rngState << 5
+                return Float(rngState & 0x00FF_FFFF) / Float(0x0100_0000)
+            }
+
             for frame in 0..<Int(frameCount) {
-                let white = Float.random(in: -1.0...1.0)
+                let white = nextUnitRandom() * 2.0 - 1.0
                 pinkB0 = 0.99765 * pinkB0 + white * 0.0990460
                 pinkB1 = 0.96300 * pinkB1 + white * 0.2965164
                 pinkB2 = 0.57000 * pinkB2 + white * 0.5526913
@@ -161,7 +171,7 @@ public final class AmbientAudioSynthesizer {
                 case .libraryCafe:
                     phase1 += twoPi * 174.61 / sampleRate
                     if phase1 > twoPi { phase1 -= twoPi }
-                    let crackle: Float = Float.random(in: 0...1) > 0.9985 ? Float.random(in: -0.08...0.08) : 0
+                    let crackle: Float = nextUnitRandom() > 0.9985 ? (nextUnitRandom() * 0.16 - 0.08) : 0
                     let warmHum = sin(phase1) * 0.03
                     sampleL = pink * 0.35 + warmHum + crackle
                     sampleR = pink * 0.33 + warmHum - crackle

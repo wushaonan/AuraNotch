@@ -130,6 +130,7 @@ public struct FileShelfService: Sendable {
 
         do {
             try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: stagingDir) }
             try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
             var usedNames = Set<String>()
@@ -184,8 +185,9 @@ public struct FileShelfService: Sendable {
 
     private static func uniqueStagingFileName(for url: URL, usedNames: inout Set<String>) -> String {
         let rawName = url.lastPathComponent
-        if !usedNames.contains(rawName) {
-            usedNames.insert(rawName)
+        let rawLower = rawName.lowercased()
+        if !usedNames.contains(rawLower) {
+            usedNames.insert(rawLower)
             return rawName
         }
         let ext = url.pathExtension
@@ -193,11 +195,106 @@ public struct FileShelfService: Sendable {
         var counter = 2
         while true {
             let candidate = ext.isEmpty ? "\(stem)_\(counter)" : "\(stem)_\(counter).\(ext)"
-            if !usedNames.contains(candidate) {
-                usedNames.insert(candidate)
+            let candidateLower = candidate.lowercased()
+            if !usedNames.contains(candidateLower) {
+                usedNames.insert(candidateLower)
                 return candidate
             }
             counter += 1
         }
+    }
+
+    public struct CleanupReport: Equatable, Sendable {
+        public let removedFileCount: Int
+        public let freedBytes: Int64
+
+        public var formattedFreedSize: String {
+            ByteCountFormatter.string(fromByteCount: freedBytes, countStyle: .file)
+        }
+    }
+
+    /// Safely cleans ONLY AuraNotch's own temporary artifacts (converted images, zip archives, orphaned staging dirs,
+    /// sample card, and old corrupted JSON backups). Never touches third-party caches or active shelf items.
+    public static func cleanupTemporaryArtifacts(
+        olderThanDays: Int = 7,
+        activeShelfPaths: Set<String> = [],
+        tempDirectory: URL = FileManager.default.temporaryDirectory,
+        appSupportDirectory: URL? = nil,
+        now: Date = Date()
+    ) -> CleanupReport {
+        let fm = FileManager.default
+        let cutoff = olderThanDays > 0
+            ? now.addingTimeInterval(-Double(olderThanDays) * 86_400.0)
+            : Date.distantFuture
+        let normalizedActive = Set(activeShelfPaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+
+        var removedCount = 0
+        var freedBytes: Int64 = 0
+
+        func removeIfEligible(_ url: URL) {
+            let stdPath = url.standardizedFileURL.path
+            guard !normalizedActive.contains(stdPath), fm.fileExists(atPath: stdPath) else { return }
+            if olderThanDays > 0,
+               let attrs = try? fm.attributesOfItem(atPath: stdPath),
+               let modDate = attrs[.modificationDate] as? Date,
+               modDate > cutoff {
+                return
+            }
+            let size = directoryOrFileSize(at: url, fm: fm)
+            if (try? fm.removeItem(at: url)) != nil {
+                removedCount += 1
+                freedBytes += size
+            }
+        }
+
+        // 1. AuraNotch temp subfolders: converted images & zip archives
+        for folderName in ["AuraNotchShelfArchives", "AuraNotchShelfConverted"] {
+            let dir = tempDirectory.appendingPathComponent(folderName, isDirectory: true)
+            if let children = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) {
+                for child in children {
+                    removeIfEligible(child)
+                }
+            }
+        }
+
+        // 2. Orphaned zip staging directories & sample card inside tempDirectory
+        if let tempEntries = try? fm.contentsOfDirectory(at: tempDirectory, includingPropertiesForKeys: [.contentModificationDateKey], options: []) {
+            for entry in tempEntries {
+                let name = entry.lastPathComponent
+                if name.hasPrefix("AuraNotchZipStaging_") || name == "AuraNotch_灵感卡片.png" {
+                    removeIfEligible(entry)
+                }
+            }
+        }
+
+        // 3. Old corrupted state backups in Application Support/AuraNotch
+        if let supportDir = appSupportDirectory,
+           let entries = try? fm.contentsOfDirectory(at: supportDir, includingPropertiesForKeys: [.contentModificationDateKey], options: []) {
+            for entry in entries {
+                let name = entry.lastPathComponent
+                if name.hasPrefix("auranotch_state_v1.corrupted_") && name.hasSuffix(".json") {
+                    removeIfEligible(entry)
+                }
+            }
+        }
+
+        return CleanupReport(removedFileCount: removedCount, freedBytes: freedBytes)
+    }
+
+    private static func directoryOrFileSize(at url: URL, fm: FileManager) -> Int64 {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
+        if !isDir.boolValue {
+            return (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+        }
+        var total: Int64 = 0
+        if let enumerator = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey], options: []) {
+            for case let fileURL as URL in enumerator {
+                if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) {
+                    total += Int64(size)
+                }
+            }
+        }
+        return total
     }
 }

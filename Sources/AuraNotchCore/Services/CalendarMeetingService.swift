@@ -4,15 +4,26 @@ import Foundation
 /// Aggregates upcoming meetings from macOS Calendar (EventKit, including WeCom-synced calendars)
 /// and direct WeCom ICS calendar subscription URLs (`https://...` or `webcal://...`).
 public struct CalendarMeetingService: Sendable {
+    private static let sharedEventStoreLock = NSLock()
+    nonisolated(unsafe) private static var sharedEventStore: EKEventStore?
     private let session: URLSession
 
     public init(session: URLSession = .shared) {
         self.session = session
     }
 
+    private static func reusableEventStore() -> EKEventStore {
+        sharedEventStoreLock.lock()
+        defer { sharedEventStoreLock.unlock() }
+        if let existing = sharedEventStore { return existing }
+        let created = EKEventStore()
+        sharedEventStore = created
+        return created
+    }
+
     /// Requests read-only calendar access (macOS 14+) and fetches upcoming events in the next 24 hours.
     public func fetchSystemCalendarEvents(now: Date = Date()) async -> [UpcomingMeetingEvent] {
-        let store = EKEventStore()
+        let store = Self.reusableEventStore()
         let status = EKEventStore.authorizationStatus(for: .event)
         let granted: Bool
         switch status {
@@ -84,6 +95,7 @@ public struct CalendarMeetingService: Sendable {
         let windowEnd = now.addingTimeInterval(24 * 3600)
         var events: [UpcomingMeetingEvent] = []
         var inEvent = false
+        var alarmDepth = 0
         var uid = ""
         var summary = ""
         var location = ""
@@ -96,6 +108,7 @@ public struct CalendarMeetingService: Sendable {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed == "BEGIN:VEVENT" {
                 inEvent = true
+                alarmDepth = 0
                 uid = ""
                 summary = ""
                 location = ""
@@ -103,6 +116,14 @@ public struct CalendarMeetingService: Sendable {
                 urlField = ""
                 startDate = nil
                 endDate = nil
+                continue
+            }
+            if trimmed == "BEGIN:VALARM" {
+                if inEvent { alarmDepth += 1 }
+                continue
+            }
+            if trimmed == "END:VALARM" {
+                if inEvent && alarmDepth > 0 { alarmDepth -= 1 }
                 continue
             }
             if trimmed == "END:VEVENT" {
@@ -124,11 +145,19 @@ public struct CalendarMeetingService: Sendable {
                     }
                 }
                 inEvent = false
+                alarmDepth = 0
                 continue
             }
-            guard inEvent, let colonIdx = trimmed.firstIndex(of: ":") else { continue }
-            let rawKey = String(trimmed[..<colonIdx]).uppercased()
-            let keyName = rawKey.split(separator: ";").first.map(String.init) ?? rawKey
+            // Ignore properties inside nested VALARM blocks so alarm SUMMARY/DESCRIPTION never overwrite VEVENT fields
+            guard inEvent, alarmDepth == 0, let colonIdx = trimmed.firstIndex(of: ":") else { continue }
+            let rawHeader = String(trimmed[..<colonIdx])
+            let headerParts = rawHeader.split(separator: ";")
+            let keyName = headerParts.first.map { String($0).uppercased() } ?? rawHeader.uppercased()
+            let tzid = headerParts.dropFirst().compactMap { param -> String? in
+                let pair = param.split(separator: "=", maxSplits: 1)
+                guard pair.count == 2, String(pair[0]).uppercased() == "TZID" else { return nil }
+                return String(pair[1]).trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+            }.first
             let value = String(trimmed[trimmed.index(after: colonIdx)...])
 
             switch keyName {
@@ -137,8 +166,8 @@ public struct CalendarMeetingService: Sendable {
             case "LOCATION": location = value
             case "DESCRIPTION": desc = value
             case "URL": urlField = value
-            case "DTSTART": startDate = parseICSDate(value)
-            case "DTEND": endDate = parseICSDate(value)
+            case "DTSTART": startDate = parseICSDate(value, tzid: tzid)
+            case "DTEND": endDate = parseICSDate(value, tzid: tzid)
             default: break
             }
         }
@@ -164,7 +193,7 @@ public struct CalendarMeetingService: Sendable {
         return matches.first
     }
 
-    private static func parseICSDate(_ raw: String) -> Date? {
+    private static func parseICSDate(_ raw: String, tzid: String? = nil) -> Date? {
         let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
@@ -173,7 +202,11 @@ public struct CalendarMeetingService: Sendable {
             df.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
             return df.date(from: value)
         }
-        df.timeZone = .current
+        if let tzid, let tz = TimeZone(identifier: tzid) ?? TimeZone(abbreviation: tzid) {
+            df.timeZone = tz
+        } else {
+            df.timeZone = .current
+        }
         if value.contains("T") {
             df.dateFormat = "yyyyMMdd'T'HHmmss"
             return df.date(from: value)

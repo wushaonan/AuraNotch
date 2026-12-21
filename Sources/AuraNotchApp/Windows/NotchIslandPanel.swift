@@ -32,26 +32,23 @@ public final class NotchIslandPanel: NSPanel {
 
 @MainActor
 public final class NotchPassThroughHostingView<Content: View>: NSHostingView<Content> {
-    public var isCollapsedMode: Bool = true
-    public var compactBarHeight: CGFloat = 37
+    public var visibleContentSize: CGSize = CGSize(width: 360, height: 32)
     public var showPullCord: Bool = true
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
-        guard isCollapsedMode else {
+        // AppKit passes `point` in the superview's coordinate space (NSThemeFrame, non-flipped).
+        // Convert into our own bounds before checking flipped Y so top buttons work and bottom shadow passes through.
+        let local = convert(point, from: superview)
+        let distFromTop = isFlipped ? local.y : (bounds.height - local.y)
+        let distFromMidX = abs(local.x - bounds.midX)
+
+        // Only intercept events inside the visible island shape (pass transparent shadow margins through to underlying apps)
+        if distFromMidX <= (visibleContentSize.width / 2.0) + 2 && distFromTop >= -2 && distFromTop <= visibleContentSize.height + 2 {
             return super.hitTest(point)
         }
-        // In AppKit, NSView default coordinates have y=0 at bottom, y=bounds.height at top (unless isFlipped == true).
-        let distFromTop = isFlipped ? point.y : (bounds.height - point.y)
-        if distFromTop <= compactBarHeight + 2 {
+        if showPullCord && distFromMidX <= 18 && distFromTop >= -2 && distFromTop <= visibleContentSize.height + 28 {
             return super.hitTest(point)
         }
-        if showPullCord {
-            let distFromMidX = abs(point.x - bounds.midX)
-            if distFromMidX <= 18 && distFromTop <= compactBarHeight + 28 {
-                return super.hitTest(point)
-            }
-        }
-        // Transparent region below the compact notch bar: pass mouse clicks through to underlying windows
         return nil
     }
 }
@@ -62,10 +59,13 @@ public final class NotchWindowController {
         let isExpanded: Bool
         let hasAlert: Bool
         let selectedScreenIndex: Int
+        let compactWidthOffset: Double
+        let compactHeightOffset: Double
         let widthOffset: Double
         let heightOffset: Double
         let showSongTitleInCompact: Bool
         let showLyricsInCompact: Bool
+        let rightWingMode: CompactRightWingMode
         let showPullCordAnimation: Bool
         let hideInFullscreenApps: Bool
         let nonActivatingHoverMode: Bool
@@ -76,6 +76,7 @@ public final class NotchWindowController {
     private var panel: NotchIslandPanel?
     private var hostingView: NotchPassThroughHostingView<NotchRootView>?
     private var lastAppliedGeometry: ScreenNotchGeometry?
+    private var lastWasExpandedOrAlert: Bool = false
     private var cancellables = Set<AnyCancellable>()
     nonisolated(unsafe) private var collapseResizeWorkItem: DispatchWorkItem?
 
@@ -105,6 +106,7 @@ public final class NotchWindowController {
         let rightAux = screen?.auxiliaryTopRightArea.map { Double($0.width) }
         let statusThickness = Double(NSStatusBar.system.thickness)
         let hideSong = !store.settings.showSongTitleInCompact && !store.settings.showLyricsInCompact
+        let showCenteredLyrics = store.settings.rightWingMode == .lyricsTicker && !hideSong
 
         return ScreenNotchGeometry(
             screenWidth: Double(frame.width),
@@ -113,9 +115,12 @@ public final class NotchWindowController {
             leftAuxiliaryWidth: leftAux,
             rightAuxiliaryWidth: rightAux,
             systemStatusBarThickness: statusThickness,
+            compactWidthOffset: store.settings.compactWidthOffset,
+            compactHeightOffset: store.settings.compactHeightOffset,
             userWidthOffset: store.settings.widthOffset,
             userHeightOffset: store.settings.heightOffset,
-            hideSongTextInCompact: hideSong
+            hideSongTextInCompact: hideSong,
+            showCenteredLyricsStrip: showCenteredLyrics
         )
     }
 
@@ -133,8 +138,7 @@ public final class NotchWindowController {
         )
         let host = NotchPassThroughHostingView(rootView: rootView)
         host.frame = NSRect(origin: .zero, size: initialRect.size)
-        host.isCollapsedMode = !store.isExpanded && !hasLiveOverlay
-        host.compactBarHeight = CGFloat(geom.compactHeight)
+        host.visibleContentSize = visibleIslandSize(for: geom, expanded: store.isExpanded, hasAlert: hasLiveOverlay)
         host.showPullCord = store.settings.showPullCordAnimation
         notchPanel.contentView = host
         notchPanel.orderFrontRegardless()
@@ -142,6 +146,7 @@ public final class NotchWindowController {
         self.panel = notchPanel
         self.hostingView = host
         self.lastAppliedGeometry = geom
+        self.lastWasExpandedOrAlert = store.isExpanded || hasLiveOverlay
     }
 
     private func applyPanelBehaviorSettings(to panel: NotchIslandPanel) {
@@ -165,10 +170,13 @@ public final class NotchWindowController {
                 isExpanded: isExpanded,
                 hasAlert: liveAlert != nil || liveTask != nil,
                 selectedScreenIndex: settings.selectedScreenIndex,
+                compactWidthOffset: settings.compactWidthOffset,
+                compactHeightOffset: settings.compactHeightOffset,
                 widthOffset: settings.widthOffset,
                 heightOffset: settings.heightOffset,
                 showSongTitleInCompact: settings.showSongTitleInCompact,
                 showLyricsInCompact: settings.showLyricsInCompact,
+                rightWingMode: settings.rightWingMode,
                 showPullCordAnimation: settings.showPullCordAnimation,
                 hideInFullscreenApps: settings.hideInFullscreenApps,
                 nonActivatingHoverMode: settings.nonActivatingHoverMode
@@ -197,8 +205,11 @@ public final class NotchWindowController {
         applyPanelBehaviorSettings(to: panel)
 
         let geom = currentScreenGeometry()
-        hostingView.isCollapsedMode = !isExpanded && !hasAlert
-        hostingView.compactBarHeight = CGFloat(geom.compactHeight)
+        let isExpandedOrAlert = isExpanded || hasAlert
+        let wasExpandedOrAlert = lastWasExpandedOrAlert
+        lastWasExpandedOrAlert = isExpandedOrAlert
+
+        hostingView.visibleContentSize = visibleIslandSize(for: geom, expanded: isExpanded, hasAlert: hasAlert)
         hostingView.showPullCord = store.settings.showPullCordAnimation
         if lastAppliedGeometry != geom {
             lastAppliedGeometry = geom
@@ -209,11 +220,17 @@ public final class NotchWindowController {
             )
         }
 
-        if isExpanded || hasAlert {
+        if isExpandedOrAlert {
             // Immediately expand panel bounding box so SwiftUI spring animation has full room
             let expandedRect = panelFrame(for: geom, expanded: isExpanded, hasAlert: hasAlert)
             if panel.frame != expandedRect {
                 panel.setFrame(expandedRect, display: true)
+            }
+        } else if !wasExpandedOrAlert {
+            // Already collapsed (e.g. user dragging size slider in Studio): update panel frame immediately
+            let compactRect = panelFrame(for: geom, expanded: false, hasAlert: false)
+            if panel.frame != compactRect {
+                panel.setFrame(compactRect, display: true)
             }
         } else {
             // Wait until SwiftUI spring collapse finishes (0.28s) before shrinking NSPanel hitbox
@@ -222,14 +239,25 @@ public final class NotchWindowController {
                     guard let self, let panel = self.panel, !self.store.isExpanded, self.store.activeLiveNotification == nil, self.store.activeLiveTask == nil else { return }
                     let compactGeom = self.currentScreenGeometry()
                     let compactRect = self.panelFrame(for: compactGeom, expanded: false, hasAlert: false)
-                    self.hostingView?.isCollapsedMode = true
-                    self.hostingView?.compactBarHeight = CGFloat(compactGeom.compactHeight)
+                    self.hostingView?.visibleContentSize = self.visibleIslandSize(for: compactGeom, expanded: false, hasAlert: false)
                     panel.setFrame(compactRect, display: true)
                 }
             }
             collapseResizeWorkItem = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
         }
+    }
+
+    private func visibleIslandSize(for geom: ScreenNotchGeometry, expanded: Bool, hasAlert: Bool) -> CGSize {
+        if expanded {
+            return CGSize(width: geom.expandedWidth, height: geom.expandedHeight)
+        }
+        if hasAlert {
+            let w = min(geom.expandedWidth, max(geom.compactWidth + 140, 460))
+            let h = max(geom.compactHeight + 52, 84)
+            return CGSize(width: w, height: h)
+        }
+        return CGSize(width: geom.compactWidth, height: geom.compactHeight)
     }
 
     private func panelFrame(for geom: ScreenNotchGeometry, expanded: Bool, hasAlert: Bool) -> NSRect {

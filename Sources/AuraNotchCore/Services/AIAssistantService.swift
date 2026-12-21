@@ -34,7 +34,8 @@ public struct AIAssistantService: Sendable {
 
     public static func validatedCompletionsURL(from baseURL: String) -> URL? {
         let trimmed = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        guard let url = URL(string: "\(trimmed)/chat/completions"),
+        let fullURLString = trimmed.hasSuffix("/chat/completions") ? trimmed : "\(trimmed)/chat/completions"
+        guard let url = URL(string: fullURLString),
               let scheme = url.scheme?.lowercased(),
               let host = url.host?.lowercased(),
               !host.isEmpty else {
@@ -506,13 +507,14 @@ public struct AIAssistantService: Sendable {
 
             let outPipe = Pipe()
             proc.standardOutput = outPipe
-            proc.standardError = Pipe()
+            proc.standardError = FileHandle.nullDevice
 
             do {
                 try proc.run()
+                // Drain stdout BEFORE waitUntilExit() so >64KB output never deadlocks on POSIX pipe buffer
+                let data = outPipe.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
                 guard proc.terminationStatus == 0 else { return [] }
-                let data = outPipe.fileHandleForReading.readDataToEndOfFile()
                 guard let text = String(data: data, encoding: .utf8) else { return [] }
                 return Self.parseOpenCodeModelsOutput(text)
             } catch {
@@ -603,6 +605,7 @@ public struct AIAssistantService: Sendable {
                 args.append(contentsOf: ["-f", path])
             }
         }
+        args.append("--")
         args.append(prompt)
 
         let proc = Process()
@@ -637,6 +640,12 @@ public struct AIAssistantService: Sendable {
                 content: "⚠️ 启动 OpenCode 失败：\(error.localizedDescription)",
                 modelBadge: "OpenCode · 启动失败"
             )
+        }
+
+        // Drain stderr concurrently so >64KB stderr output can never deadlock the subprocess
+        let stderrDrainTask = Task.detached(priority: .utility) { () -> String in
+            let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         }
 
         final class ProcessBox: @unchecked Sendable {
@@ -684,10 +693,13 @@ public struct AIAssistantService: Sendable {
             }
 
             if procBox.process.isRunning {
-                procBox.process.waitUntilExit()
+                await Task.detached(priority: .utility) {
+                    procBox.process.waitUntilExit()
+                }.value
             }
 
             if Task.isCancelled {
+                stderrDrainTask.cancel()
                 return AIChatMessage(
                     role: .assistant,
                     content: accumulated.isEmpty ? "已取消本次 OpenCode 请求。" : accumulated,
@@ -696,6 +708,7 @@ public struct AIAssistantService: Sendable {
             }
 
             if let err = lastError {
+                stderrDrainTask.cancel()
                 return AIChatMessage(
                     role: .assistant,
                     content: "⚠️ OpenCode 返回错误：\(err)",
@@ -709,8 +722,7 @@ public struct AIAssistantService: Sendable {
 
             let trimmedFull = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedFull.isEmpty {
-                let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                let errStr = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let errStr = await stderrDrainTask.value
                 let detail = errStr.isEmpty ? "退出码 \(procBox.process.terminationStatus)" : String(errStr.prefix(260))
                 return AIChatMessage(
                     role: .assistant,
@@ -719,6 +731,7 @@ public struct AIAssistantService: Sendable {
                 )
             }
 
+            stderrDrainTask.cancel()
             let (cleanedContent, proposal) = Self.extractAgentProposal(from: trimmedFull)
             let finalText = cleanedContent.isEmpty ? (proposal?.title ?? trimmedFull) : cleanedContent
             return AIChatMessage(

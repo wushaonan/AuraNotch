@@ -6,6 +6,7 @@ import IOKit.ps
 public struct SystemStatusSnapshot: Equatable, Sendable {
     public var cpuUsagePercent: Int
     public var memoryUsagePercent: Int
+    public var diskFreeGB: Double
     public var batteryPercent: Int
     public var isCharging: Bool
     public var downloadSpeedText: String
@@ -16,6 +17,7 @@ public struct SystemStatusSnapshot: Equatable, Sendable {
     public init(
         cpuUsagePercent: Int = 18,
         memoryUsagePercent: Int = 52,
+        diskFreeGB: Double = 120.0,
         batteryPercent: Int = 92,
         isCharging: Bool = true,
         downloadSpeedText: String = "1.2 MB/s",
@@ -25,6 +27,7 @@ public struct SystemStatusSnapshot: Equatable, Sendable {
     ) {
         self.cpuUsagePercent = cpuUsagePercent
         self.memoryUsagePercent = memoryUsagePercent
+        self.diskFreeGB = diskFreeGB
         self.batteryPercent = batteryPercent
         self.isCharging = isCharging
         self.downloadSpeedText = downloadSpeedText
@@ -62,6 +65,7 @@ public final class SystemMonitorService {
         let (battPct, charging) = Self.readBatteryState()
         let memPct = Self.readMemoryUsagePercent()
         let cpuPct = Self.readLoadAveragePercent()
+        let diskFreeGB = Self.readAvailableDiskGB()
 
         let appName = currentFrontmostApp?.localizedName ?? "Finder"
         let bundleId = currentFrontmostApp?.bundleIdentifier ?? "com.apple.finder"
@@ -69,6 +73,7 @@ public final class SystemMonitorService {
         return SystemStatusSnapshot(
             cpuUsagePercent: cpuPct,
             memoryUsagePercent: memPct,
+            diskFreeGB: diskFreeGB,
             batteryPercent: battPct,
             isCharging: charging,
             downloadSpeedText: Self.formatThroughput(bytesPerSec: rxDelta),
@@ -76,6 +81,19 @@ public final class SystemMonitorService {
             activeAppName: appName,
             activeAppBundleId: bundleId
         )
+    }
+
+    /// Reads Finder-equivalent available disk capacity (in GB) on the root volume using Apple's documented volume resource API.
+    public static func readAvailableDiskGB(at url: URL = URL(fileURLWithPath: "/")) -> Double {
+        if let vals = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) {
+            if let important = vals.volumeAvailableCapacityForImportantUsage, important > 0 {
+                return Double(important) / 1_000_000_000.0
+            }
+            if let avail = vals.volumeAvailableCapacity, avail > 0 {
+                return Double(avail) / 1_000_000_000.0
+            }
+        }
+        return 0
     }
 
     public static func formatThroughput(bytesPerSec: Double) -> String {
@@ -100,6 +118,7 @@ public final class SystemMonitorService {
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
         let hostPort = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, hostPort) }
         let result = withUnsafeMutablePointer(to: &stats) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
                 host_statistics64(hostPort, HOST_VM_INFO64, $0, &count)
@@ -121,6 +140,7 @@ public final class SystemMonitorService {
             return (100, true)
         }
 
+        var fallbackBattery: (percent: Int, isCharging: Bool)? = nil
         for source in sources {
             guard let desc = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any] else {
                 continue
@@ -128,12 +148,18 @@ public final class SystemMonitorService {
             let current = (desc[kIOPSCurrentCapacityKey as String] as? Int) ?? 100
             let maxCap = max(1, (desc[kIOPSMaxCapacityKey as String] as? Int) ?? 100)
             let percent = min(100, max(0, Int((Double(current) / Double(maxCap) * 100.0).rounded())))
-            let powerState = desc[kIOPSPowerSourceStateKey as String] as? String
             let isChargingFlag = (desc[kIOPSIsChargingKey as String] as? Bool) ?? false
-            let isOnAC = (powerState == (kIOPSACPowerValue as String))
-            return (percent, isChargingFlag || isOnAC)
+            let isOnAC = (desc[kIOPSPowerSourceStateKey as String] as? String) == (kIOPSACPowerValue as String)
+            let isPluggedOrCharging = isChargingFlag || isOnAC
+            let sourceType = desc[kIOPSTypeKey as String] as? String
+            if sourceType == (kIOPSInternalBatteryType as String) {
+                return (percent, isPluggedOrCharging)
+            }
+            if fallbackBattery == nil {
+                fallbackBattery = (percent, isPluggedOrCharging)
+            }
         }
-        return (100, true)
+        return fallbackBattery ?? (100, true)
     }
 
     private static func readNetworkBytes() -> (rx: UInt64, tx: UInt64) {
