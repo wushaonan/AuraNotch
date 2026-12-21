@@ -57,17 +57,33 @@ public final class AuraNotchStore: ObservableObject {
     }
 
     // MARK: - Pomodoro State
+    /// Snapshot of the total seconds for the phase that has actually started (running or paused mid-cycle).
+    /// `nil` means the current phase is fresh / not yet started, so config edits may still update its remaining time.
+    private var activePhaseTotalSeconds: Int? = nil
+
     @Published public var pomodoroConfig: PomodoroConfiguration {
         didSet {
-            if !isPomodoroRunning && oldValue != pomodoroConfig {
-                pomodoroRemainingSeconds = pomodoroConfig.durationSeconds(for: pomodoroPhase)
+            // Only update the countdown when the current phase has not started yet (fresh/idle phase).
+            // Paused or running cycles keep their snapshotted duration so the in-flight round, progress bar
+            // and recorded stats stay consistent; config edits take effect from the next cycle.
+            if activePhaseTotalSeconds == nil {
+                let freshDuration = pomodoroConfig.durationSeconds(for: pomodoroPhase)
+                if pomodoroRemainingSeconds != freshDuration {
+                    pomodoroRemainingSeconds = freshDuration
+                }
             }
             saveStateToDisk()
         }
     }
     @Published public var pomodoroPhase: PomodoroPhase = .focus
     @Published public var pomodoroRemainingSeconds: Int = 25 * 60
-    @Published public var isPomodoroRunning: Bool = false
+    @Published public var isPomodoroRunning: Bool = false {
+        didSet {
+            if isPomodoroRunning && activePhaseTotalSeconds == nil {
+                activePhaseTotalSeconds = pomodoroConfig.durationSeconds(for: pomodoroPhase)
+            }
+        }
+    }
     @Published public var linkedTodoId: UUID? = nil
     @Published public var completedFocusCyclesInStreak: Int = 0
     @Published public var pomodoroSessions: [PomodoroSessionRecord] {
@@ -835,8 +851,14 @@ public final class AuraNotchStore: ObservableObject {
         return String(format: "%02d:%02d", mins, secs)
     }
 
+    /// Total duration (seconds) of the current Pomodoro phase. Uses the active cycle's snapshot once started,
+    /// so progress and completion stats never shift when `pomodoroConfig` is edited mid-cycle.
+    public var pomodoroPhaseTotalSeconds: Int {
+        activePhaseTotalSeconds ?? pomodoroConfig.durationSeconds(for: pomodoroPhase)
+    }
+
     public var pomodoroProgressFraction: Double {
-        let total = max(1, pomodoroConfig.durationSeconds(for: pomodoroPhase))
+        let total = max(1, pomodoroPhaseTotalSeconds)
         let elapsed = total - pomodoroRemainingSeconds
         return min(max(Double(elapsed) / Double(total), 0.0), 1.0)
     }
@@ -890,6 +912,7 @@ public final class AuraNotchStore: ObservableObject {
         if let newPhase = phase {
             pomodoroPhase = newPhase
         }
+        activePhaseTotalSeconds = nil
         pomodoroRemainingSeconds = pomodoroConfig.durationSeconds(for: pomodoroPhase)
     }
 
@@ -899,6 +922,9 @@ public final class AuraNotchStore: ObservableObject {
 
     public func tickPomodoroOneSecond() {
         guard isPomodoroRunning else { return }
+        if activePhaseTotalSeconds == nil {
+            activePhaseTotalSeconds = pomodoroConfig.durationSeconds(for: pomodoroPhase)
+        }
         if pomodoroRemainingSeconds > 1 {
             pomodoroRemainingSeconds -= 1
         } else {
@@ -909,7 +935,9 @@ public final class AuraNotchStore: ObservableObject {
 
     private func advancePomodoroUponCompletion(recordSession: Bool) {
         let finishedPhase = pomodoroPhase
-        let durationMins = pomodoroConfig.durationSeconds(for: finishedPhase) / 60
+        // Record the duration of the cycle that actually ran (snapshotted when it started), not later config edits.
+        let finishedTotalSeconds = activePhaseTotalSeconds ?? pomodoroConfig.durationSeconds(for: finishedPhase)
+        let durationMins = max(1, finishedTotalSeconds / 60)
 
         if recordSession && finishedPhase == .focus {
             let activeTodo = linkedTodoItem
@@ -957,6 +985,8 @@ public final class AuraNotchStore: ObservableObject {
             pomodoroPhase = .focus
         }
 
+        // Start a fresh phase; if auto-start is off its countdown stays editable until the user begins it.
+        activePhaseTotalSeconds = nil
         pomodoroRemainingSeconds = pomodoroConfig.durationSeconds(for: pomodoroPhase)
         isPomodoroRunning = pomodoroConfig.autoStartNextPhase && recordSession
     }
@@ -1957,6 +1987,12 @@ public final class AuraNotchStore: ObservableObject {
     }
 
     public func dismissLiveTask(id: String? = nil) {
+        // A hardware HUD may be temporarily covering a developer Live Activity: clearing the suspended
+        // developer task by id must still work and must not let it reappear when the HUD auto-dismisses.
+        if let id, let suspended = suspendedDeveloperLiveTask, suspended.id == id {
+            suspendedDeveloperLiveTask = nil
+            return
+        }
         if let id, activeLiveTask?.id != id { return }
         liveTaskDismissWorkItem?.cancel()
         hudDismissWorkItem?.cancel()

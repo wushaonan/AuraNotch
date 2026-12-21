@@ -43,6 +43,10 @@ public final class ScrollingScreenshotStitcher: @unchecked Sendable {
         let rowHasVariation: [Bool] // per-row horizontal dynamic range >= 8
     }
 
+    /// Serializes `append` / `composeFinalImage` / `reset` / `stats` across the capture timer, cancellation,
+    /// frame-finish tasks and tests (all entry points may be called from different threads).
+    private let lock = NSRecursiveLock()
+
     private var committedSlices: [CGImage] = []
     private var committedHeight: Int = 0
     private var lastFrame: CGImage?
@@ -55,6 +59,8 @@ public final class ScrollingScreenshotStitcher: @unchecked Sendable {
     }
 
     public var stats: Stats {
+        lock.lock()
+        defer { lock.unlock() }
         guard let last = lastFrame else {
             return Stats(frameCount: 0, pixelWidth: 0, totalPixelHeight: 0)
         }
@@ -67,6 +73,8 @@ public final class ScrollingScreenshotStitcher: @unchecked Sendable {
     }
 
     public func reset() {
+        lock.lock()
+        defer { lock.unlock() }
         committedSlices.removeAll()
         committedHeight = 0
         lastFrame = nil
@@ -78,6 +86,8 @@ public final class ScrollingScreenshotStitcher: @unchecked Sendable {
     /// Appends the next viewport capture and returns how it integrated with previous frames.
     @discardableResult
     public func append(frame: CGImage) -> AppendResult {
+        lock.lock()
+        defer { lock.unlock() }
         guard frame.width >= 32, frame.height >= 48 else {
             return .dimensionMismatch
         }
@@ -189,6 +199,8 @@ public final class ScrollingScreenshotStitcher: @unchecked Sendable {
 
     /// Renders all committed slices + final bottom sticky cap into a single native-resolution CGImage.
     public func composeFinalImage() -> CGImage? {
+        lock.lock()
+        defer { lock.unlock() }
         guard let last = lastFrame else { return nil }
         if committedSlices.isEmpty {
             return last

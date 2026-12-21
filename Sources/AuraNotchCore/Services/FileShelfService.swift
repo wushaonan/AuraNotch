@@ -257,11 +257,13 @@ public struct FileShelfService: Sendable {
             }
         }
 
-        // 2. Orphaned zip staging directories & sample card inside tempDirectory
+        // 2. Orphaned zip staging dirs, scrolling screenshot PNGs & sample card inside tempDirectory
         if let tempEntries = try? fm.contentsOfDirectory(at: tempDirectory, includingPropertiesForKeys: [.contentModificationDateKey], options: []) {
             for entry in tempEntries {
                 let name = entry.lastPathComponent
-                if name.hasPrefix("AuraNotchZipStaging_") || name == "AuraNotch_灵感卡片.png" {
+                if name.hasPrefix("AuraNotchZipStaging_")
+                    || name.hasPrefix("AuraNotch_ScrollShot_")
+                    || name == "AuraNotch_灵感卡片.png" {
                     removeIfEligible(entry)
                 }
             }

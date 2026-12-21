@@ -1732,5 +1732,215 @@ final class AuraNotchCoreTests: XCTestCase {
         store.invalidateDetectedOpenCodePathCache()
         _ = store.detectedOpenCodePath
     }
+
+    func testLyricPreFirstTimestampAndInlineAngleTagPreservation() throws {
+        // Issue #9: before the first lyric timestamp, current must be nil and next must point to line 0
+        let lines = LRCParser.parse("[00:15.00]A\n[00:25.00]B")
+        XCTAssertEqual(lines.count, 2)
+
+        let atZero = LRCParser.activeAndNextLine(in: lines, at: 0, loopDuration: 180)
+        XCTAssertNil(atZero.current)
+        XCTAssertEqual(atZero.next?.text, "A")
+        XCTAssertEqual(atZero.index, -1)
+
+        let beforeFirst = LRCParser.activeAndNextLine(in: lines, at: 14.9, loopDuration: 180)
+        XCTAssertNil(beforeFirst.current)
+        XCTAssertEqual(beforeFirst.next?.text, "A")
+        XCTAssertEqual(beforeFirst.index, -1)
+
+        let atBoundary = LRCParser.activeAndNextLine(in: lines, at: 15.0, loopDuration: 180)
+        XCTAssertEqual(atBoundary.current?.text, "A")
+        XCTAssertEqual(atBoundary.next?.text, "B")
+        XCTAssertEqual(atBoundary.index, 0)
+
+        let atSecond = LRCParser.activeAndNextLine(in: lines, at: 25.0, loopDuration: 180)
+        XCTAssertEqual(atSecond.current?.text, "B")
+        XCTAssertEqual(atSecond.next?.text, "A")
+        XCTAssertEqual(atSecond.index, 1)
+
+        // Playback during an instrumental intro must not emit a bogus lyric-line change
+        let svc = MusicNowPlayingService()
+        svc.selectPreset(.midnightRain, autoPlay: true)
+        svc.updateCustomLyrics("[00:15.00]A\n[00:25.00]B")
+        let t0 = Date(timeIntervalSince1970: 1_760_000_000)
+        svc.anchorPlaybackClock(elapsed: 0, at: t0)
+        XCTAssertNil(svc.advanceWallClockIfLyricLineChanged(now: t0.addingTimeInterval(5)))
+        XCTAssertNotNil(svc.advanceWallClockIfLyricLineChanged(now: t0.addingTimeInterval(15.2)))
+
+        // Plain lyric text containing `<` must never be truncated; only numeric karaoke timing tags are stripped
+        let parsed = LRCParser.parse("[00:12.00]1 < 2 永远\n[00:14.00]a <b> c\n[00:16.00]漫<0,164,0>长<164,163,0>")
+        XCTAssertEqual(parsed.count, 3)
+        XCTAssertEqual(parsed[0].text, "1 < 2 永远")
+        XCTAssertEqual(parsed[1].text, "a <b> c")
+        XCTAssertEqual(parsed[2].text, "漫长")
+    }
+
+    func testPomodoroInFlightDurationSnapshotAndPausedConfigEdit() throws {
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("auranotch_pomo_snapshot_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        let todayKey = CalendarGridGenerator.dayKey(for: Date())
+        let baselineFocus = store.focusMinutesByDayKey[todayKey] ?? 0
+
+        store.pomodoroConfig = PomodoroConfiguration(
+            focusMinutes: 25,
+            shortBreakMinutes: 5,
+            longBreakMinutes: 15,
+            cyclesBeforeLongBreak: 4,
+            autoStartNextPhase: false,
+            playSoundOnCompletion: false
+        )
+        store.resetPomodoro(to: .focus)
+        XCTAssertEqual(store.pomodoroRemainingSeconds, 25 * 60)
+        store.isPomodoroRunning = true
+        for _ in 0..<60 {
+            store.tickPomodoroOneSecond()
+        }
+        XCTAssertEqual(store.pomodoroRemainingSeconds, 24 * 60)
+        XCTAssertEqual(store.pomodoroPhaseTotalSeconds, 25 * 60)
+
+        // Issue #8: paused mid-cycle + toggling an unrelated option must keep 24:00 remaining
+        store.isPomodoroRunning = false
+        store.pomodoroConfig.autoStartNextPhase = true
+        XCTAssertEqual(store.pomodoroRemainingSeconds, 24 * 60)
+        XCTAssertEqual(store.pomodoroPhaseTotalSeconds, 25 * 60)
+        XCTAssertEqual(store.pomodoroProgressFraction, 60.0 / 1500.0, accuracy: 0.0001)
+
+        // Issue #7: editing focus duration mid-cycle must not alter countdown, progress, or recorded stats
+        store.isPomodoroRunning = true
+        store.pomodoroConfig.focusMinutes = 30
+        XCTAssertEqual(store.pomodoroRemainingSeconds, 24 * 60)
+        XCTAssertEqual(store.pomodoroPhaseTotalSeconds, 25 * 60)
+        XCTAssertEqual(store.pomodoroProgressFraction, 60.0 / 1500.0, accuracy: 0.0001)
+
+        store.pomodoroRemainingSeconds = 1
+        store.tickPomodoroOneSecond()
+        XCTAssertEqual(store.pomodoroPhase, .shortBreak)
+        XCTAssertEqual(store.pomodoroSessions.first?.durationMinutes, 25)
+        XCTAssertEqual(store.focusMinutesByDayKey[todayKey], baselineFocus + 25)
+
+        // Next focus phase (fresh, auto-start off) uses the new 30-minute config
+        store.skipPomodoroPhase()
+        XCTAssertEqual(store.pomodoroPhase, .focus)
+        XCTAssertFalse(store.isPomodoroRunning)
+        XCTAssertEqual(store.pomodoroRemainingSeconds, 30 * 60)
+        XCTAssertEqual(store.pomodoroPhaseTotalSeconds, 30 * 60)
+
+        // Fresh unstarted phase follows relevant duration edits, but unrelated edits leave countdown untouched
+        store.pomodoroConfig.focusMinutes = 40
+        XCTAssertEqual(store.pomodoroRemainingSeconds, 40 * 60)
+        XCTAssertEqual(store.pomodoroPhaseTotalSeconds, 40 * 60)
+        store.pomodoroConfig.longBreakMinutes = 30
+        XCTAssertEqual(store.pomodoroRemainingSeconds, 40 * 60)
+    }
+
+    func testScrollShotTempCleanupAndHUDDismissClearsSuspendedDevTask() async throws {
+        // ScrollShot PNGs in temp must be covered by the self-cleanup whitelist while active shelf files are preserved
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("AuraScrollShotCleanup_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let oldShot = root.appendingPathComponent("AuraNotch_ScrollShot_20260101_120000.png")
+        let activeShot = root.appendingPathComponent("AuraNotch_ScrollShot_20260102_120000.png")
+        let unrelated = root.appendingPathComponent("notes.png")
+        for url in [oldShot, activeShot, unrelated] {
+            try Data([0x89, 0x50, 0x4E, 0x47]).write(to: url)
+        }
+        let oldDate = Date().addingTimeInterval(-10 * 86_400)
+        for url in [oldShot, activeShot] {
+            try fm.setAttributes([.modificationDate: oldDate], ofItemAtPath: url.path)
+        }
+        let report = FileShelfService.cleanupTemporaryArtifacts(
+            olderThanDays: 7,
+            activeShelfPaths: [activeShot.path],
+            tempDirectory: root,
+            now: Date()
+        )
+        XCTAssertEqual(report.removedFileCount, 1)
+        XCTAssertFalse(fm.fileExists(atPath: oldShot.path))
+        XCTAssertTrue(fm.fileExists(atPath: activeShot.path))
+        XCTAssertTrue(fm.fileExists(atPath: unrelated.path))
+
+        // Clearing a developer Live Activity while a hardware HUD covers it must not resurrect it after HUD dismissal
+        let tempURL = fm.temporaryDirectory.appendingPathComponent("auranotch_hud_clear_\(UUID().uuidString).json")
+        defer { try? fm.removeItem(at: tempURL) }
+        let store = AuraNotchStore(customStorageURL: tempURL, startTimers: false)
+        let devTask = LiveTaskActivity(id: "dev-build", title: "Build", subtitle: "Running", progress: 0.3, state: .running)
+        store.updateLiveTask(devTask)
+        let hud = LiveTaskActivity(id: "hud.volume", title: "Volume 50%", subtitle: "System Audio", progress: 0.5, state: .running)
+        store.presentHardwareHUD(hud, autoDismissAfter: 0.05)
+        XCTAssertEqual(store.activeLiveTask?.id, "hud.volume")
+        store.dismissLiveTask(id: "dev-build")
+        XCTAssertEqual(store.activeLiveTask?.id, "hud.volume")
+        try await Task.sleep(nanoseconds: 180_000_000)
+        XCTAssertNil(store.activeLiveTask, "Cleared developer task must stay cleared after HUD auto-dismiss")
+    }
+
+    func testScrollingStitcherConcurrentAccessIsSerialized() throws {
+        func makeDoc() throws -> CGImage {
+            let w = 360
+            let h = 1200
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: info))
+            ctx.setFillColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1.0)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            for idx in 0..<(h / 28) {
+                let drawY = h - idx * 28 - 22
+                let r = CGFloat((idx * 53 + 31) % 200) / 255.0
+                let g = CGFloat((idx * 97 + 67) % 200) / 255.0
+                let b = CGFloat((idx * 139 + 19) % 200) / 255.0
+                ctx.setFillColor(red: r, green: g, blue: b, alpha: 1.0)
+                ctx.fill(CGRect(x: 16 + ((idx * 37) % 200), y: drawY, width: 55 + ((idx * 23) % 70), height: 14))
+                ctx.setFillColor(red: b, green: r, blue: g, alpha: 1.0)
+                ctx.fill(CGRect(x: 10, y: drawY + 3, width: 12 + (idx % 19) * 3, height: 8))
+            }
+            return try XCTUnwrap(ctx.makeImage())
+        }
+
+        func makeViewport(doc: CGImage, scrollY: Int, viewportH: Int) throws -> CGImage {
+            let w = doc.width
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: w, height: viewportH, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: info))
+            let slice = try XCTUnwrap(doc.cropping(to: CGRect(x: 0, y: scrollY, width: w, height: viewportH)))
+            ctx.draw(slice, in: CGRect(x: 0, y: 0, width: w, height: viewportH))
+            return try XCTUnwrap(ctx.makeImage())
+        }
+
+        let doc = try makeDoc()
+        let f0 = try makeViewport(doc: doc, scrollY: 0, viewportH: 400)
+        let f1 = try makeViewport(doc: doc, scrollY: 180, viewportH: 400)
+        let stitcher = ScrollingScreenshotStitcher()
+        XCTAssertEqual(stitcher.append(frame: f0), .initialized(width: 360, height: 400))
+
+        DispatchQueue.concurrentPerform(iterations: 12) { iteration in
+            switch iteration % 4 {
+            case 0:
+                _ = stitcher.append(frame: f1)
+            case 1:
+                _ = stitcher.composeFinalImage()
+            case 2:
+                _ = stitcher.stats
+            default:
+                if iteration % 8 == 3 {
+                    stitcher.reset()
+                }
+            }
+        }
+
+        // After concurrent stress, the stitcher must still be in a coherent, usable state
+        stitcher.reset()
+        XCTAssertEqual(stitcher.append(frame: f0), .initialized(width: 360, height: 400))
+        if case .stitched(let delta, let count, _) = stitcher.append(frame: f1) {
+            XCTAssertEqual(delta, 180, accuracy: 2)
+            XCTAssertEqual(count, 2)
+        } else {
+            XCTFail("Expected stitched result after concurrent stress")
+        }
+        let finalImage = try XCTUnwrap(stitcher.composeFinalImage())
+        XCTAssertEqual(finalImage.width, 360)
+        XCTAssertEqual(finalImage.height, 580, accuracy: 3)
+    }
 }
 
