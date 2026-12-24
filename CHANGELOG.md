@@ -5,13 +5,26 @@ All notable changes to **AuraNotch** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.2] - 2026-12-24
+
+### Added
+- **Native Soda Music (汽水音乐) Integration & Synced Lyrics**: Pure-Swift local reader (`QueueCache` gzip + MessagePack `entries.db` KRC extraction) plus Accessibility (`AXUIElement`) live playback / pause / seek progress sync with main/largest-window priority and 5s closed-window backoff; KRC/QRC karaoke timestamp parsing in `LRCParser`; NetEase Cloud Music Chinese lyrics fallback with normalized title + artist verification and negative cache; centered compact lyrics strip directly under the physical notch (#12, thanks @alexwumingqun).
+- **Native Scrolling Screenshot**: Zero-dependency ScreenCaptureKit (`SCScreenshotManager`) region capture with floating control HUD, manual or auto-scroll (`CGEvent` wheel injection), coarse-to-fine overlap stitcher (`ScrollingScreenshotStitcher`) with sticky header/footer deduplication, scrollbar trimming, 24,000px safety cap, clipboard copy, File Shelf integration and Save As PNG (#12).
+- **Independent Collapsed & Expanded Notch Sizing**: Four independent sliders in Studio (`compactWidthOffset`, `compactHeightOffset`, `widthOffset`, `heightOffset`) with automatic legacy settings migration (#12).
+- **Safe Self Memory & Disk Cleanup**: Memory-pressure monitoring plus periodic/manual cleanup restricted to AuraNotch-owned caches and whitelisted temporary artifacts, edge-triggered hysteresis resource guard alerts (RAM ≥88% re-arms ≤80%, disk <15 GB re-arms ≥18 GB), disk free readout, and `.cleanMemoryAndDisk` quick action (#12).
+- **Dida365 / TickTick Reliability**: Persisted `pendingDidaCompletions` retry queue flushed before every sync, recurring task `repeatFlag` rules across days, abandoned (`status != 0`) filtering, `inbox` / `/task/completeTasks` fallbacks, and non-recurring completed tasks never reverting to backlog (#12).
+
+### Changed
+- Standard `NSApp.mainMenu` (⌘C/⌘V/⌘X/⌘A/⌘Z/⌘W/⌘Q), single-instance guard, IME/sheet-safe `Esc` handling, AirDrop delegate/picker fallback, reliable hover-collapse retry, state flush on terminate, and compact-bar / expanded-panel geometry tuned to sit flush with the hardware notch (#12).
+- OpenCode CLI stdout/stderr pipes drained concurrently to avoid >64KB POSIX pipe deadlocks; prompts are passed after `--`; idle CPU throttling plus clipboard secret filtering and `0600` state-file permissions (#12).
 
 ### Fixed
 - **Pomodoro cycle duration consistency (#7, #8)**: each phase now snapshots its active total duration when started. Editing focus/break settings or toggling auto-start while running or paused no longer changes the in-flight countdown, progress fraction, or recorded session minutes; fresh unstarted phases still pick up relevant duration edits, and new settings apply from the next cycle.
 - **LRC pre-first-timestamp lyrics (#9)**: before the first lyric timestamp `current` is now `nil`, `next` points to the first line, and `index == -1` (previously the first line was highlighted early during instrumental intros). Plain lyric text containing `<` is preserved instead of being stripped as a karaoke tag.
-- **Scrolling screenshot follow-ups**: serialized `ScrollingScreenshotStitcher` access across capture/cancel/compose tasks, included `AuraNotch_ScrollShot_*.png` temp files in self-cleanup, and clearing a developer Live Activity while a hardware HUD is showing no longer resurrects it after HUD dismissal.
-- **Swift 6 warning**: silenced the `mach_task_self_` concurrency warning in `SystemMonitorService` with `@preconcurrency import Darwin` while keeping Mach host port cleanup.
+- **Dida365 recurring/next-day completion bugs**, duplicate `externalTaskId` crash, and partial project sync data loss (#12).
+- **Scrolling screenshot follow-ups**: serialized `ScrollingScreenshotStitcher` access across capture/cancel/compose tasks, included `AuraNotch_ScrollShot_*.png` temp files in self-cleanup, and clearing a developer Live Activity while a hardware HUD is covering it no longer resurrects it after HUD dismissal.
+- **Stability & security hardening**: Dida OAuth `state` CSRF validation, ICS nested `VALARM`/`TZID` parsing, Mach port / Bluetooth notification leaks, RT-safe audio PRNG, notification/URL bridge token enforcement, and the Swift 6 `mach_task_self_` warning silenced with `@preconcurrency import Darwin`.
+- Expanded `AuraNotchCoreTests` to **36** automated tests (0 failures, 0 Swift 6 warnings). Thanks to @alexwumingqun (PR #12) and @DartsManTei (Issues #7, #8, #9) for their contributions!
 
 ### Security & Breaking Notes (`auranotch://` URL Bridge)
 - Direct builds generate a local bridge token at `~/.config/auranotch/bridge.token` (`0600`). All state-mutating/UI-spoofable URL routes (`notify`, `progress`, `clear-progress`, `pomodoro`) now require `&token=<bridge.token>` when a bridge token is active, while unauthenticated `auranotch://ask` links safely populate the AI draft input instead of auto-sending. `Scripts/auranotch-cli` automatically reads and appends this token for every command.

@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 # Updates wushaonan/homebrew-tap Casks/auranotch.rb to match a published GitHub Release tag.
-# Usage: ./Scripts/update_homebrew_cask.sh v1.2.1
+# Usage: ./Scripts/update_homebrew_cask.sh v1.2.2
 set -euo pipefail
 
 TAG="${1:?Usage: $0 vX.Y.Z}"

@@ -33,7 +33,7 @@ public struct AppReleaseInfo: Equatable, Sendable {
 public struct UpdateCheckService: Sendable {
     public static let defaultLatestReleaseURL = URL(string: "https://api.github.com/repos/wushaonan/AuraNotch/releases/latest")!
     public static let defaultReleasesPageURL = URL(string: "https://github.com/wushaonan/AuraNotch/releases/latest")!
-    public static let fallbackAppVersion = "1.2.1"
+    public static let fallbackAppVersion = "1.2.2"
 
     public init() {}
 
