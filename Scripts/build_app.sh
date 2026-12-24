@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-VERSION="${AURA_VERSION:-1.2.1}"
+VERSION="${AURA_VERSION:-1.2.2}"
 BUILD_NUMBER="${AURA_BUILD_NUMBER:-6}"
 UNIVERSAL="${AURA_UNIVERSAL:-0}"
 
